@@ -1,0 +1,169 @@
+{
+  "bundle": {
+    "file": "bundle.tar",
+    "sha256": "2a8790c7157bacd6b159fc5b6d32f5bbd14e1741fca2ebe8090ba5b641e1ee6f"
+  },
+  "commit": "6de1335ebc202520fc2a4534585dad2a733d0d00",
+  "dependencies": {},
+  "dirty": false,
+  "entries": {
+    "paint": {
+      "api": {
+        "entry": -1,
+        "functions": 36,
+        "modules": [
+          {
+            "exports": [
+              {
+                "name": "inkImage",
+                "type": "(arg0: number, arg1: number, arg2: number, arg3: number, arg4: number, arg5: number) => { \"mime\": string; \"__ziranImage\": number; } | void"
+              },
+              {
+                "name": "colorsImage",
+                "type": "() => { \"mime\": string; \"__ziranImage\": number; } | void"
+              },
+              {
+                "name": "previewImage",
+                "type": "(arg0: string, arg1: number, arg2: number, arg3: number) => { \"tall\": boolean; \"image\": { \"mime\": string; \"__ziranImage\": number; }; } | void"
+              },
+              {
+                "name": "loadDocument",
+                "type": "(arg0: string) => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | void"
+              },
+              {
+                "name": "saveDocument",
+                "type": "() => string | void"
+              },
+              {
+                "name": "forgetHistory",
+                "type": "() => void"
+              },
+              {
+                "name": "undo",
+                "type": "() => boolean"
+              },
+              {
+                "name": "remember",
+                "type": "() => void"
+              },
+              {
+                "name": "pencilMove",
+                "type": "(arg0: number, arg1: number) => boolean"
+              },
+              {
+                "name": "pencilBegin",
+                "type": "(arg0: number, arg1: number) => boolean"
+              },
+              {
+                "name": "deselect",
+                "type": "() => void"
+              },
+              {
+                "name": "turnSelected",
+                "type": "(arg0: number) => { \"box\": { \"h\": number; \"w\": number; \"y\": number; \"x\": number; }; \"changed\": boolean; }"
+              },
+              {
+                "name": "selectAt",
+                "type": "(arg0: number, arg1: number) => { \"box\": { \"h\": number; \"w\": number; \"y\": number; \"x\": number; }; \"object\": number; }"
+              },
+              {
+                "name": "place",
+                "type": "(arg0: { \"flip\": boolean; \"degrees\": number; \"width\": number; \"cy\": number; \"cx\": number; \"hugeHeight\": number; \"hugeWidth\": number; \"stencil\": number; }) => boolean"
+              },
+              {
+                "name": "placementImage",
+                "type": "(arg0: { \"flip\": boolean; \"degrees\": number; \"width\": number; \"cy\": number; \"cx\": number; \"hugeHeight\": number; \"hugeWidth\": number; \"stencil\": number; }, arg1: number) => { \"box\": { \"h\": number; \"w\": number; \"y\": number; \"x\": number; }; \"image\": { \"mime\": string; \"__ziranImage\": number; }; } | void"
+              },
+              {
+                "name": "planPlacement",
+                "type": "(arg0: { \"flip\": boolean; \"degrees\": number; \"width\": number; \"cy\": number; \"cx\": number; \"hugeHeight\": number; \"hugeWidth\": number; \"stencil\": number; }) => { \"box\": { \"h\": number; \"w\": number; \"y\": number; \"x\": number; }; \"valid\": boolean; }"
+              },
+              {
+                "name": "eraseAt",
+                "type": "(arg0: number, arg1: number) => boolean"
+              },
+              {
+                "name": "fill",
+                "type": "(arg0: number, arg1: number, arg2: number) => number"
+              },
+              {
+                "name": "objectAt",
+                "type": "(arg0: number, arg1: number) => number"
+              },
+              {
+                "name": "colorAt",
+                "type": "(arg0: number, arg1: number) => number"
+              },
+              {
+                "name": "setStory",
+                "type": "(arg0: Array<string>) => void"
+              },
+              {
+                "name": "setCrayon",
+                "type": "(arg0: number) => void"
+              },
+              {
+                "name": "clearPage",
+                "type": "() => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | void"
+              },
+              {
+                "name": "openScene",
+                "type": "(arg0: number, arg1: boolean) => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | void"
+              },
+              {
+                "name": "pageState",
+                "type": "() => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | void"
+              },
+              {
+                "name": "setArt",
+                "type": "(arg0: { \"mime\": string; \"__ziranResource\": number; }, arg1: Array<{ \"mime\": string; \"__ziranResource\": number; } | void>, arg2: Array<{ \"mime\": string; \"__ziranResource\": number; } | void>, arg3: Array<{ \"mime\": string; \"__ziranResource\": number; } | void>) => boolean"
+              },
+              {
+                "name": "STENCILS",
+                "type": "number"
+              },
+              {
+                "name": "SCENES",
+                "type": "number"
+              },
+              {
+                "name": "BLANK_SCENE",
+                "type": "number"
+              }
+            ],
+            "id": "paint.ts"
+          }
+        ],
+        "services": [
+          "paint"
+        ],
+        "view": -1
+      },
+      "file": "paint.zx",
+      "interface": "paint.zx.d.ts",
+      "interface_sha256": "45470542d62fc8bece348bcc0284be92951388cf9dac9598d61aad8e766ace55",
+      "kind": "library",
+      "sha256": "9ca3af31e9c67468c880cfe36c4ea2f94767d019d9809918dd6f5ba1f88c1e80",
+      "source": "paint.ts"
+    }
+  },
+  "format": 1,
+  "hosts": {
+    "files": {
+      "engine.c": "66345b55178109a5e6650f527b7ae22a0bbdc0964d4c319f9954e862a42679b4",
+      "engine.h": "32d3ef2ab698b8add5b6fd4a8a37ff7c021a9bdc7aca50844ce1f7a151eef8f1",
+      "ink.c": "7dc356ab688ae9efe7b7992279e401fff8c95a5adf235189086d6cb31bf2b9d4",
+      "ink.h": "3a788ac4822980051c82884628c1acc43e3322a35aac486f41e12bb2dd2077e4",
+      "native.c": "329558eef17774083bf5183af097b2b176554091858bf62949199bbace43797f",
+      "service.json": "946245db1daf6b3c76389091da59cc92df7e114910c8732efa1ea32939b881d3"
+    },
+    "service": "service.json"
+  },
+  "name": "ziran/paint",
+  "toolchain": {
+    "commit": "228c0359e4b04470554fd22543ed10c06c416f51",
+    "compiler_sha256": "92c603e3f1365203606878d9afd2947346f487a46ee66cd834b4427530241799",
+    "repository": "ziran/tao",
+    "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
+  }
+}
