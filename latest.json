@@ -3,7 +3,7 @@
     "file": "bundle.tar",
     "sha256": "5cde33a99b7bc860c162cb3b715b7b1b6bad0c2c5a43174963ca7804ddd8abca"
   },
-  "commit": "d942d555cf3fe587dcecaa00b1bbac0246175daf",
+  "commit": "b5967ee93e4b36603769728dc18c5ace86f3c8bf",
   "dependencies": {},
   "dirty": false,
   "entries": {
@@ -145,7 +145,7 @@
       },
       "file": "paint.zx",
       "interface": "paint.zx.d.ts",
-      "interface_sha256": "9b43584e44ba537889824f465f7ffbf2381d92d0d6d900f10bf1b6c342cf7ff8",
+      "interface_sha256": "4e8b579a362b1530b6942f5b199d9e7d8df54d95d038ca91f73bdaa62dbf48fa",
       "kind": "library",
       "sha256": "acab9f8f6e33a1135ca6e0fbf929f86fe81b1e1554a1009143402b452cc7b354",
       "source": "paint.ts"
@@ -165,8 +165,8 @@
   },
   "name": "ziran/paint",
   "toolchain": {
-    "commit": "1a059284ec251edfa8d3bcfc162030fd0c67c3d0",
-    "compiler_sha256": "4f0f125970f2e1a364e2ab611c3a9ca18dc7bed4359a3b8c8d39aa0eb25c7edb",
+    "commit": "39b6b8b54309910287eb9a9ae21ae36cfbe7ecb0",
+    "compiler_sha256": "8807df313b44eb0c10745836a459ab4c3150498c7eb6cc76f0befff30ca21866",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }
