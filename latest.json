@@ -3,7 +3,7 @@
     "file": "bundle.tar",
     "sha256": "5cde33a99b7bc860c162cb3b715b7b1b6bad0c2c5a43174963ca7804ddd8abca"
   },
-  "commit": "b5967ee93e4b36603769728dc18c5ace86f3c8bf",
+  "commit": "d4508bd637217f3d976134a26527b2998d71791e",
   "dependencies": {},
   "dirty": false,
   "entries": {
@@ -16,27 +16,27 @@
             "exports": [
               {
                 "name": "inkImage",
-                "type": "(arg0: number, arg1: number, arg2: number, arg3: number, arg4: number, arg5: number) => { \"mime\": string; \"__ziranImage\": number; } | void"
+                "type": "(arg0: number, arg1: number, arg2: number, arg3: number, arg4: number, arg5: number) => { \"mime\": string; \"__ziranImage\": number; } | undefined"
               },
               {
                 "name": "colorsImage",
-                "type": "() => { \"mime\": string; \"__ziranImage\": number; } | void"
+                "type": "() => { \"mime\": string; \"__ziranImage\": number; } | undefined"
               },
               {
                 "name": "exportPicture",
-                "type": "(arg0: string) => string | void"
+                "type": "(arg0: string) => string | undefined"
               },
               {
                 "name": "previewImage",
-                "type": "(arg0: string, arg1: number, arg2: number, arg3: number) => { \"tall\": boolean; \"image\": { \"mime\": string; \"__ziranImage\": number; }; } | void"
+                "type": "(arg0: string, arg1: number, arg2: number, arg3: number) => { \"tall\": boolean; \"image\": { \"mime\": string; \"__ziranImage\": number; }; } | undefined"
               },
               {
                 "name": "loadDocument",
-                "type": "(arg0: string) => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | void"
+                "type": "(arg0: string) => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | undefined"
               },
               {
                 "name": "saveDocument",
-                "type": "() => string | void"
+                "type": "() => string | undefined"
               },
               {
                 "name": "forgetHistory",
@@ -76,7 +76,7 @@
               },
               {
                 "name": "placementImage",
-                "type": "(arg0: { \"flip\": boolean; \"degrees\": number; \"width\": number; \"cy\": number; \"cx\": number; \"hugeHeight\": number; \"hugeWidth\": number; \"stencil\": number; }, arg1: number) => { \"box\": { \"h\": number; \"w\": number; \"y\": number; \"x\": number; }; \"image\": { \"mime\": string; \"__ziranImage\": number; }; } | void"
+                "type": "(arg0: { \"flip\": boolean; \"degrees\": number; \"width\": number; \"cy\": number; \"cx\": number; \"hugeHeight\": number; \"hugeWidth\": number; \"stencil\": number; }, arg1: number) => { \"box\": { \"h\": number; \"w\": number; \"y\": number; \"x\": number; }; \"image\": { \"mime\": string; \"__ziranImage\": number; }; } | undefined"
               },
               {
                 "name": "planPlacement",
@@ -108,19 +108,19 @@
               },
               {
                 "name": "clearPage",
-                "type": "() => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | void"
+                "type": "() => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | undefined"
               },
               {
                 "name": "openScene",
-                "type": "(arg0: number, arg1: boolean) => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | void"
+                "type": "(arg0: number, arg1: boolean) => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | undefined"
               },
               {
                 "name": "pageState",
-                "type": "() => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | void"
+                "type": "() => { \"story\": Array<string>; \"history\": number; \"version\": number; \"strokes\": number; \"objects\": number; \"crayon\": number; \"scene\": number; \"height\": number; \"width\": number; } | undefined"
               },
               {
                 "name": "setArt",
-                "type": "(arg0: { \"mime\": string; \"__ziranResource\": number; }, arg1: Array<{ \"mime\": string; \"__ziranResource\": number; } | void>, arg2: Array<{ \"mime\": string; \"__ziranResource\": number; } | void>, arg3: Array<{ \"mime\": string; \"__ziranResource\": number; } | void>) => boolean"
+                "type": "(arg0: { \"mime\": string; \"__ziranResource\": number; }, arg1: Array<{ \"mime\": string; \"__ziranResource\": number; } | undefined>, arg2: Array<{ \"mime\": string; \"__ziranResource\": number; } | undefined>, arg3: Array<{ \"mime\": string; \"__ziranResource\": number; } | undefined>) => boolean"
               },
               {
                 "name": "STENCILS",
@@ -145,9 +145,9 @@
       },
       "file": "paint.zx",
       "interface": "paint.zx.d.ts",
-      "interface_sha256": "4e8b579a362b1530b6942f5b199d9e7d8df54d95d038ca91f73bdaa62dbf48fa",
+      "interface_sha256": "2fc27b2f56ab90924c703a7f5afb29b00281a1566c6879e5e084d795230c9c35",
       "kind": "library",
-      "sha256": "acab9f8f6e33a1135ca6e0fbf929f86fe81b1e1554a1009143402b452cc7b354",
+      "sha256": "706f88b80f61ea6c3ae20e4f08ffb23eb2652a80edabe016205dcf83151cdc8e",
       "source": "paint.ts"
     }
   },
@@ -165,8 +165,8 @@
   },
   "name": "ziran/paint",
   "toolchain": {
-    "commit": "39b6b8b54309910287eb9a9ae21ae36cfbe7ecb0",
-    "compiler_sha256": "8807df313b44eb0c10745836a459ab4c3150498c7eb6cc76f0befff30ca21866",
+    "commit": "62c1729ab6dea8c62a016c5e832598587e6605b0",
+    "compiler_sha256": "c76d86d2ce6106757d34e4fcce530e9e6c609cd65d0e76f847e9b61453833516",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }
