@@ -1,0 +1,4 @@
+{
+  "prepare": "zx_paint_prepare",
+  "native": {"sources": ["native.c", "engine.c", "ink.c"], "packages": ["cairo"]}
+}

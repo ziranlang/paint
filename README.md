@@ -1,0 +1,43 @@
+# Paint
+
+Coloring pages for Tao applications: crayon colors over black outlines,
+bucket fills that stop at the lines, stencils placed as layers, a pencil,
+turning and erasing stencils, eight undo steps and a saved picture document.
+
+```ts
+import { colorsImage, fill, inkImage, openScene, setArt } from "../../modules/paint/paint";
+
+setArt(masks, scenes, tallScenes, stencils); // once: line art and vector art
+openScene(3, false);                         // a wide page with scene 4's lines
+fill(480, 120, 47);                          // paint the area around a point
+const fills = colorsImage();                 // the page's fills
+const lines = inkImage(912, 684, 0, 0, 0.95, 0.95); // its outlines, as shown
+```
+
+A page is 960 by 720 pixels (720 by 960 when tall) of 64 palette colors:
+index 0 is the outline ink, 15 paper and 16 to 63 the crayons. A fill only
+changes the connected area of one color within one layer, so it never crosses
+an outline. Show the page as two images: `colorsImage` (the fills, with every
+outline pixel near vector ink given its nearest fill) and over it `inkImage`
+(the outlines drawn from vector art at the size and part shown, so they stay
+sharp at any zoom). Pencil points are in eighths of a page pixel.
+
+Art comes from the app. The masks file (`#jungle-paint-masks-1`, then one
+mask per line) holds run-length line art: the wide scenes, each stencil's ink
+and body in four sizes, then the tall scenes. Runs alternate paper and ink;
+each length is digits of five bits, lowest first, in the 64 letters
+`0-9 a-z A-Z - _`, where a digit of 32 or more says another follows. Vector
+art is KVP1 files: "KVP1", varints width x 16, height x 16 and the path
+count, then per path its fill rule (`E` or `N`), a varint byte length and its
+`M`, `L`, `C` and `Z` commands with zigzag varint coordinate deltas in 1/16
+units. A scene's path 0 is its outlines; a stencil's path 0 is its body and
+path 1 its outlines.
+
+`saveDocument` and `loadDocument` read and write the picture document format
+(`JUNGLE PICTURE 2` and `3`, with optional vector placements and pencil
+strokes); `previewImage` draws a document's thumbnail without opening it.
+Images come back as `{__ziranImage}` handles through the runtime's image
+providers (`image/x-ziran-rgba`), drawn by `<img>` and 3D materials.
+
+The native `paint` service uses Cairo for vector art. Browser and Android
+hosts are not implemented yet.

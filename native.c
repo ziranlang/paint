@@ -1,0 +1,662 @@
+#include "engine.h"
+#include "ink.h"
+#include "services.h"
+#include "zx/json.h"
+#include "zx/runtime.h"
+
+#include <math.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/*
+ * The paint service: one coloring page and its undo history. Requests are
+ * JSON objects with an "op"; pictures come back as image handles through the
+ * runtime's image providers (image/x-ziran-rgba).
+ */
+
+enum { IMAGE_SLOTS = 12, REQUEST_LIMIT = 16777216 + 4096 };
+
+static const uint32_t PALETTE[PAINT_COLORS] = {
+    0x000000ff, 0x0000aaff, 0x00aa00ff, 0x00aaaaff, 0xaa0000ff, 0xaa00aaff, 0xaa5500ff,
+    0xaaaaaaff, 0x555555ff, 0x5555ffff, 0x55ff55ff, 0x55ffffff, 0xff5555ff, 0xff55ffff,
+    0xffff55ff, 0xffffffff, 0x828282ff, 0x0000ffff, 0x0000c3ff, 0x00a2c3ff, 0xb200cbff,
+    0x00c351ff, 0x00a200ff, 0x007100ff, 0xc37100ff, 0xa25100ff, 0x820000ff, 0xff0000ff,
+    0xd30000ff, 0xefef3cff, 0xffffffff, 0x828282ff, 0x4141c0ff, 0x4141a2ff, 0x4192a2ff,
+    0x9a41a6ff, 0x41a269ff, 0x419241ff, 0x417941ff, 0xa27941ff, 0x926941ff, 0x824141ff,
+    0xc04141ff, 0xaa4141ff, 0xb8b85fff, 0xc0c0c0ff, 0x000000ff, 0xf7b5b5ff, 0xffd1a8ff,
+    0xfff4a3ff, 0xbce5adff, 0xb6e6edff, 0xb9c9f6ff, 0xe2b9edff, 0xff8b32ff, 0x5bc9b9ff,
+    0xee7fbaff, 0x247980ff, 0xfff3d6ff, 0xe3bd36ff, 0x6f782eff, 0x653969ff, 0xd5ab7cff,
+    0x3c3c3cff};
+
+typedef struct {
+  char name[32];
+  int id;
+  unsigned char *bytes;
+  size_t length;
+} Image;
+
+typedef struct {
+  ZxRuntime *runtime;
+  int base, next_image;
+  PaintPage page;
+  PaintMasks masks;
+  InkArt art;
+  char *history[PAINT_HISTORY];
+  size_t history_length[PAINT_HISTORY];
+  int history_count, history_next;
+  /* The object being turned, as it was when the turn began. */
+  int selected;
+  PaintLayer source;
+  PaintExtent extent;
+  Image images[IMAGE_SLOTS];
+} Paint;
+
+static ZxValue field(ZxRuntime *runtime, ZxValue value, const char *name) {
+  return value.type == ZX_OBJECT ? zx_get(runtime, value, zx_utf8(runtime, name))
+                                 : zx_void();
+}
+
+static double number(ZxValue value, double fallback) {
+  return value.type == ZX_NUMBER && isfinite(value.number) ? value.number : fallback;
+}
+
+static double get(ZxRuntime *runtime, ZxValue request, const char *name,
+                  double fallback) {
+  return number(field(runtime, request, name), fallback);
+}
+
+static int is(ZxValue value, const char *text) {
+  if (value.type != ZX_STRING || value.heap->length != strlen(text)) {
+    return 0;
+  }
+  for (size_t i = 0; i < value.heap->length; i++) {
+    if (value.heap->text[i] != (unsigned char)text[i]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* A Latin-1 copy of a string value (documents are bytes below 256). */
+static char *latin(ZxValue value, size_t *length) {
+  if (value.type != ZX_STRING) {
+    return NULL;
+  }
+  char *out = malloc(value.heap->length + 1);
+  if (!out) {
+    return NULL;
+  }
+  for (size_t i = 0; i < value.heap->length; i++) {
+    if (value.heap->text[i] > 255) {
+      free(out);
+      return NULL;
+    }
+    out[i] = (char)value.heap->text[i];
+  }
+  out[value.heap->length] = 0;
+  *length = value.heap->length;
+  return out;
+}
+
+static ZxValue latin_value(ZxRuntime *runtime, const char *text, size_t length) {
+  ZxValue value = zx_utf8(runtime, "");
+  char *utf8 = malloc(length * 2 + 1);
+  if (!utf8) {
+    return value;
+  }
+  size_t at = 0;
+  for (size_t i = 0; i < length; i++) {
+    unsigned char byte = (unsigned char)text[i];
+    if (byte < 128) {
+      utf8[at++] = (char)byte;
+    } else {
+      utf8[at++] = (char)(0xc0 | byte >> 6);
+      utf8[at++] = (char)(0x80 | (byte & 63));
+    }
+  }
+  utf8[at] = 0;
+  value = zx_utf8(runtime, utf8);
+  free(utf8);
+  return value;
+}
+
+static const ZxResource *resource(ZxRuntime *runtime, ZxValue value) {
+  double index = number(value, -1);
+  if (index < 0 || index >= runtime->program.resource_count || floor(index) != index) {
+    return NULL;
+  }
+  return &runtime->program.resources[(uint32_t)index];
+}
+
+/* Keeps RGBA (taking ownership) as slot NAME's newest image; its handle. */
+static int publish(Paint *paint, const char *name, unsigned char *rgba, int width,
+                   int height) {
+  Image *slot = NULL;
+  for (int i = 0; i < IMAGE_SLOTS && !slot; i++) {
+    if (!strcmp(paint->images[i].name, name)) {
+      slot = &paint->images[i];
+    }
+  }
+  for (int i = 0; i < IMAGE_SLOTS && !slot; i++) {
+    if (!paint->images[i].name[0]) {
+      slot = &paint->images[i];
+    }
+  }
+  size_t length = 8 + (size_t)width * height * 4;
+  unsigned char *bytes = slot ? malloc(length) : NULL;
+  if (!bytes) {
+    free(rgba);
+    return 0;
+  }
+  for (int i = 0; i < 4; i++) {
+    bytes[i] = (unsigned char)(width >> (8 * i));
+    bytes[4 + i] = (unsigned char)(height >> (8 * i));
+  }
+  memcpy(bytes + 8, rgba, length - 8);
+  free(rgba);
+  free(slot->bytes);
+  snprintf(slot->name, sizeof slot->name, "%s", name);
+  slot->bytes = bytes;
+  slot->length = length;
+  if (paint->next_image >= ZX_IMAGE_SPAN - 1) {
+    paint->next_image = 0;
+  }
+  slot->id = paint->base + ++paint->next_image;
+  return slot->id;
+}
+
+static int load_image(void *state, int id, const unsigned char **bytes, size_t *length,
+                      const char **mime, int *edge) {
+  Paint *paint = state;
+  for (int i = 0; i < IMAGE_SLOTS; i++) {
+    if (paint->images[i].bytes && paint->images[i].id == id) {
+      *bytes = paint->images[i].bytes;
+      *length = paint->images[i].length;
+      *mime = "image/x-ziran-rgba";
+      *edge = 0;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void image_result(void *state, int id, int decoded) {
+  (void)state;
+  (void)id;
+  (void)decoded;
+}
+
+static ZxValue reply(ZxRuntime *runtime, const char *format, ...) {
+  char text[512];
+  va_list values;
+  va_start(values, format);
+  vsnprintf(text, sizeof text, format, values);
+  va_end(values);
+  return zx_utf8(runtime, text);
+}
+
+static ZxValue failed(ZxRuntime *runtime, const char *problem) {
+  return reply(runtime, "{\"error\":\"%s\"}", problem);
+}
+
+static void deselect(Paint *paint) {
+  free(paint->source.pixels);
+  paint->source = (PaintLayer){0};
+  paint->selected = -1;
+}
+
+static void history_clear(Paint *paint) {
+  for (int i = 0; i < PAINT_HISTORY; i++) {
+    free(paint->history[i]);
+    paint->history[i] = NULL;
+  }
+  paint->history_count = paint->history_next = 0;
+}
+
+static int history_push(Paint *paint) {
+  size_t length;
+  char *text = paint_document(&paint->page, &length);
+  if (!text) {
+    return 0;
+  }
+  free(paint->history[paint->history_next]);
+  paint->history[paint->history_next] = text;
+  paint->history_length[paint->history_next] = length;
+  paint->history_next = (paint->history_next + 1) % PAINT_HISTORY;
+  if (paint->history_count < PAINT_HISTORY) {
+    paint->history_count++;
+  }
+  return 1;
+}
+
+/* Returns to the newest step, keeping the chosen crayon. */
+static int history_undo(Paint *paint) {
+  if (!paint->history_count) {
+    return 0;
+  }
+  int at = (paint->history_next + PAINT_HISTORY - 1) % PAINT_HISTORY;
+  int crayon = paint->page.crayon;
+  if (!paint_load(&paint->page, paint->history[at], paint->history_length[at])) {
+    return 0;
+  }
+  paint->page.crayon = crayon;
+  free(paint->history[at]);
+  paint->history[at] = NULL;
+  paint->history_next = at;
+  paint->history_count--;
+  deselect(paint);
+  return 1;
+}
+
+static void art_files(ZxRuntime *runtime, ZxValue list, InkFile *files, int count) {
+  for (int i = 0; i < count; i++) {
+    ZxValue item = list.type == ZX_ARRAY && (size_t)i < list.heap->length
+                       ? list.heap->items[i]
+                       : zx_void();
+    const ZxResource *file = resource(runtime, item);
+    files[i] = file && ink_valid(file->bytes, file->length)
+                   ? (InkFile){file->bytes, file->length}
+                   : (InkFile){0};
+  }
+}
+
+/* Draws a stencil about to be placed: its body white, its outlines black,
+ * turned and flipped as it will lie, at SCALE screen pixels per page pixel. */
+static unsigned char *placement_image(const Paint *paint, const PaintPlacement *plan,
+                                      double scale, int *width, int *height) {
+  const InkFile *file = &paint->art.stencils[plan->art - 1];
+  *width = (int)ceil(plan->w * scale);
+  *height = (int)ceil(plan->h * scale);
+  if (!file->bytes || *width < 1 || *height < 1 || *width > 4096 || *height > 4096) {
+    return NULL;
+  }
+  /* A one-object page draws the outlines; the body is the plan's pixels. */
+  PaintPage *scratch = calloc(1, sizeof *scratch);
+  if (!scratch) {
+    return NULL;
+  }
+  scratch->width = plan->w;
+  scratch->height = plan->h;
+  scratch->scene = -1;
+  scratch->layer_count = 1;
+  scratch->order[0] = 0;
+  scratch->layers[0] =
+      (PaintLayer){0, 0, plan->w, plan->h, 0, plan->art, NULL, plan->matrix};
+  scratch->layers[0].matrix.e -= (float)plan->x;
+  scratch->layers[0].matrix.f -= (float)plan->y;
+  InkTile tile = {*width, *height, 0, 0, scale, scale};
+  cairo_surface_t *ink = ink_draw(scratch, &paint->art, &tile);
+  unsigned char *rgba = malloc((size_t)*width * *height * 4);
+  if (ink && rgba) {
+    const unsigned char *data = cairo_image_surface_get_data(ink);
+    int stride = cairo_image_surface_get_stride(ink);
+    for (int y = 0; y < *height; y++) {
+      for (int x = 0; x < *width; x++) {
+        unsigned char *out = rgba + ((size_t)y * *width + x) * 4;
+        int px = (int)floor((x + 0.5) / scale), py = (int)floor((y + 0.5) / scale);
+        unsigned char pixel = px < plan->w && py < plan->h
+                                  ? plan->pixels[py * plan->w + px]
+                                  : PAINT_TRANSPARENT;
+        unsigned a = data[(size_t)y * stride + (size_t)x * 4 + 3];
+        unsigned body = pixel == PAINT_TRANSPARENT ? 0 : 255;
+        unsigned alpha = a > body ? a : body;
+        unsigned shade = alpha ? 255 * (alpha - a) / alpha : 0;
+        out[0] = out[1] = out[2] = (unsigned char)shade;
+        out[3] = (unsigned char)alpha;
+      }
+    }
+  }
+  if (ink) {
+    cairo_surface_destroy(ink);
+  }
+  free(scratch);
+  return rgba;
+}
+
+/* A picture's thumbnail: its fills and outlines scaled into WIDTH by HEIGHT. */
+static unsigned char *preview(const Paint *paint, const PaintPage *page, int width,
+                              int height) {
+  unsigned char *colors = ink_colors(page, &paint->art, PALETTE);
+  InkTile whole = {page->width, page->height, 0, 0, 1, 1};
+  cairo_surface_t *outline = colors ? ink_draw(page, &paint->art, &whole) : NULL;
+  if (!outline) {
+    free(colors);
+    return NULL;
+  }
+  cairo_surface_t *full =
+      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, page->width, page->height);
+  unsigned char *data = cairo_image_surface_get_data(full);
+  int stride = cairo_image_surface_get_stride(full);
+  const unsigned char *ink = cairo_image_surface_get_data(outline);
+  int ink_stride = cairo_image_surface_get_stride(outline);
+  for (int y = 0; y < page->height; y++) {
+    for (int x = 0; x < page->width; x++) {
+      const unsigned char *c = colors + ((size_t)y * page->width + x) * 4;
+      unsigned a = ink[(size_t)y * ink_stride + (size_t)x * 4 + 3];
+      uint32_t pixel = 0xff000000u;
+      for (int k = 0; k < 3; k++) {
+        pixel |= (uint32_t)(c[k] * (255 - a) / 255) << (16 - 8 * k);
+      }
+      memcpy(data + (size_t)y * stride + (size_t)x * 4, &pixel, 4);
+    }
+  }
+  cairo_surface_mark_dirty(full);
+  free(colors);
+  cairo_surface_destroy(outline);
+  cairo_surface_t *small =
+      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+  cairo_t *draw = cairo_create(small);
+  double fit = fmin((double)width / page->width, (double)height / page->height);
+  cairo_set_source_rgb(draw, 1, 1, 1);
+  cairo_paint(draw);
+  cairo_translate(draw, (width - page->width * fit) / 2,
+                  (height - page->height * fit) / 2);
+  cairo_scale(draw, fit, fit);
+  cairo_set_source_surface(draw, full, 0, 0);
+  cairo_pattern_set_filter(cairo_get_source(draw), CAIRO_FILTER_GOOD);
+  cairo_paint(draw);
+  cairo_destroy(draw);
+  cairo_surface_destroy(full);
+  cairo_surface_flush(small);
+  unsigned char *rgba = malloc((size_t)width * height * 4);
+  if (rgba) {
+    const unsigned char *pixels = cairo_image_surface_get_data(small);
+    int small_stride = cairo_image_surface_get_stride(small);
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++) {
+        uint32_t pixel;
+        memcpy(&pixel, pixels + (size_t)y * small_stride + (size_t)x * 4, 4);
+        unsigned char *out = rgba + ((size_t)y * width + x) * 4;
+        out[0] = (unsigned char)(pixel >> 16);
+        out[1] = (unsigned char)(pixel >> 8);
+        out[2] = (unsigned char)pixel;
+        out[3] = 255;
+      }
+    }
+  }
+  cairo_surface_destroy(small);
+  return rgba;
+}
+
+static int plan_from(Paint *paint, ZxRuntime *runtime, ZxValue request,
+                     PaintPlacement *plan) {
+  return paint_placement(
+      &paint->page, &paint->masks, (int)get(runtime, request, "stencil", -1),
+      (int)get(runtime, request, "hugeWidth", 0),
+      (int)get(runtime, request, "hugeHeight", 0), (int)get(runtime, request, "cx", 0),
+      (int)get(runtime, request, "cy", 0), (int)get(runtime, request, "width", 0),
+      (float)get(runtime, request, "degrees", 0),
+      zx_truth(field(runtime, request, "flip")), plan);
+}
+
+static ZxValue state(Paint *paint, ZxRuntime *runtime) {
+  const PaintPage *page = &paint->page;
+  char text[1024];
+  int at =
+      snprintf(text, sizeof text,
+               "{\"width\":%d,\"height\":%d,\"scene\":%d,\"crayon\":%d,\"objects\":%d,"
+               "\"strokes\":%d,\"version\":%u,\"history\":%d,\"story\":[",
+               page->width, page->height, page->scene, page->crayon, page->layer_count,
+               page->stroke_count, page->version, paint->history_count);
+  for (int row = 0; row < PAINT_STORY_LINES && at < (int)sizeof text - 120; row++) {
+    at += snprintf(text + at, sizeof text - (size_t)at, "%s\"", row ? "," : "");
+    for (int column = 0; column < PAINT_STORY_COLUMNS && page->story[row][column];
+         column++) {
+      unsigned char byte = (unsigned char)page->story[row][column];
+      if (byte == '"' || byte == '\\') {
+        text[at++] = '\\';
+        text[at++] = (char)byte;
+      } else if (byte < 128) {
+        text[at++] = (char)byte;
+      } else {
+        at += snprintf(text + at, sizeof text - (size_t)at, "\\u%04x", byte);
+      }
+    }
+    text[at++] = '"';
+  }
+  snprintf(text + at, sizeof text - (size_t)at, "]}");
+  return zx_utf8(runtime, text);
+}
+
+static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
+  Paint *paint = data;
+  PaintPage *page = &paint->page;
+  if (input.type != ZX_STRING || input.heap->length > REQUEST_LIMIT) {
+    return failed(runtime, "request");
+  }
+  ZxValue request = field(runtime, zx_json_parse(runtime, input, 1), "value");
+  ZxValue op = field(runtime, request, "op");
+  int x = (int)get(runtime, request, "x", -1), y = (int)get(runtime, request, "y", -1);
+  if (is(op, "art")) {
+    const ZxResource *masks = resource(runtime, field(runtime, request, "masks"));
+    if (!masks || !paint_masks_index(&paint->masks, masks->bytes, masks->length)) {
+      return failed(runtime, "masks");
+    }
+    art_files(runtime, field(runtime, request, "scenes"), paint->art.scenes,
+              PAINT_SCENES);
+    art_files(runtime, field(runtime, request, "tallScenes"), paint->art.tall_scenes,
+              PAINT_SCENES);
+    art_files(runtime, field(runtime, request, "stencils"), paint->art.stencils,
+              PAINT_STENCILS);
+    return zx_utf8(runtime, "{}");
+  }
+  if (is(op, "state")) {
+    return state(paint, runtime);
+  }
+  if (is(op, "open")) {
+    deselect(paint);
+    int scene = (int)get(runtime, request, "scene", -1);
+    return paint_open(page, &paint->masks, scene,
+                      zx_truth(field(runtime, request, "tall")))
+               ? state(paint, runtime)
+               : failed(runtime, "scene");
+  }
+  if (is(op, "clear")) {
+    deselect(paint);
+    int crayon = page->crayon;
+    paint_clear(page);
+    page->crayon = crayon;
+    return state(paint, runtime);
+  }
+  if (is(op, "crayon")) {
+    int crayon = (int)get(runtime, request, "crayon", -1);
+    if (crayon < 0 || crayon >= PAINT_COLORS - 16) {
+      return failed(runtime, "crayon");
+    }
+    page->crayon = crayon;
+    return zx_utf8(runtime, "{}");
+  }
+  if (is(op, "story")) {
+    ZxValue lines = field(runtime, request, "lines");
+    if (lines.type != ZX_ARRAY) {
+      return failed(runtime, "request");
+    }
+    memset(page->story, 0, sizeof page->story);
+    for (size_t row = 0; row < PAINT_STORY_LINES && row < lines.heap->length; row++) {
+      ZxValue line = lines.heap->items[row];
+      for (size_t column = 0; line.type == ZX_STRING && column < PAINT_STORY_COLUMNS &&
+                              column < line.heap->length;
+           column++) {
+        unsigned code = line.heap->text[column];
+        page->story[row][column] = (char)(code >= 32 && code < 127    ? code
+                                          : code >= 160 && code < 256 ? code
+                                                                      : '?');
+      }
+    }
+    page->version++;
+    return zx_utf8(runtime, "{}");
+  }
+  if (is(op, "colorAt")) {
+    return reply(runtime, "{\"color\":%d}", paint_color_at(page, x, y));
+  }
+  if (is(op, "objectAt")) {
+    return reply(runtime, "{\"object\":%d}", paint_object_at(page, x, y));
+  }
+  if (is(op, "fill")) {
+    return reply(runtime, "{\"changed\":%d}",
+                 paint_fill(page, x, y, (int)get(runtime, request, "color", -1)));
+  }
+  if (is(op, "erase")) {
+    deselect(paint);
+    return reply(runtime, "{\"erased\":%s}",
+                 paint_erase(page, x, y) ? "true" : "false");
+  }
+  if (is(op, "plan") || is(op, "place") || is(op, "placement")) {
+    PaintPlacement plan;
+    int ok = plan_from(paint, runtime, request, &plan);
+    ZxValue result;
+    if (is(op, "place")) {
+      result = reply(runtime, "{\"placed\":%s}",
+                     ok && paint_place(page, &plan) ? "true" : "false");
+    } else if (is(op, "placement") && ok) {
+      int width, height;
+      unsigned char *rgba = placement_image(
+          paint, &plan, get(runtime, request, "scale", 1), &width, &height);
+      int id = rgba ? publish(paint, "placement", rgba, width, height) : 0;
+      result = id ? reply(runtime, "{\"image\":%d,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                          id, plan.x, plan.y, plan.w, plan.h)
+                  : failed(runtime, "image");
+    } else {
+      result = reply(runtime, "{\"valid\":%s,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                     ok ? "true" : "false", plan.x, plan.y, plan.w, plan.h);
+    }
+    paint_placement_free(&plan);
+    return result;
+  }
+  if (is(op, "select")) {
+    deselect(paint);
+    int id = paint_object_at(page, x, y);
+    if (id < 0 || !paint_copy_layer(page, id, &paint->source)) {
+      return reply(runtime, "{\"object\":-1}");
+    }
+    paint->selected = id;
+    paint->extent = paint_object_bounds(page, id);
+    PaintExtent e = paint->extent;
+    return reply(runtime, "{\"object\":%d,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}", id,
+                 e.x, e.y, e.w, e.h);
+  }
+  if (is(op, "turn")) {
+    int changed = paint->selected >= 0 &&
+                  paint_rotate(page, paint->selected, &paint->source, paint->extent,
+                               (float)get(runtime, request, "degrees", 0));
+    PaintExtent e = paint_object_bounds(page, paint->selected);
+    return reply(runtime, "{\"changed\":%s,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                 changed ? "true" : "false", e.x, e.y, e.w, e.h);
+  }
+  if (is(op, "deselect")) {
+    deselect(paint);
+    return zx_utf8(runtime, "{}");
+  }
+  if (is(op, "pencilBegin") || is(op, "pencilMove")) {
+    int ok = is(op, "pencilBegin") ? paint_pencil_begin(page, x, y)
+                                   : paint_pencil_move(page, x, y);
+    return reply(runtime, "{\"drawn\":%s}", ok ? "true" : "false");
+  }
+  if (is(op, "push")) {
+    return history_push(paint) ? zx_utf8(runtime, "{}") : failed(runtime, "memory");
+  }
+  if (is(op, "undo")) {
+    return reply(runtime, "{\"undone\":%s}", history_undo(paint) ? "true" : "false");
+  }
+  if (is(op, "forget")) {
+    history_clear(paint);
+    return zx_utf8(runtime, "{}");
+  }
+  if (is(op, "save")) {
+    size_t length;
+    char *text = paint_document(page, &length);
+    if (!text) {
+      return failed(runtime, "memory");
+    }
+    ZxValue value = latin_value(runtime, text, length);
+    free(text);
+    ZxValue keys[] = {zx_utf8(runtime, "document")};
+    ZxValue values[] = {value};
+    return zx_json_stringify(runtime, zx_object(runtime, keys, values, 1));
+  }
+  if (is(op, "load")) {
+    size_t length;
+    char *text = latin(field(runtime, request, "document"), &length);
+    int ok = text && paint_load(page, text, length);
+    free(text);
+    if (ok) {
+      deselect(paint);
+    }
+    return ok ? state(paint, runtime) : failed(runtime, "document");
+  }
+  if (is(op, "colors")) {
+    unsigned char *rgba = ink_colors(page, &paint->art, PALETTE);
+    int id = rgba ? publish(paint, "colors", rgba, page->width, page->height) : 0;
+    return id ? reply(runtime, "{\"image\":%d}", id) : failed(runtime, "image");
+  }
+  if (is(op, "preview")) {
+    int width = (int)get(runtime, request, "width", 0),
+        height = (int)get(runtime, request, "height", 0);
+    int slot = (int)get(runtime, request, "slot", -1);
+    size_t length;
+    char *text = latin(field(runtime, request, "document"), &length);
+    PaintPage *scratch = calloc(1, sizeof *scratch);
+    int ok = text && scratch && width >= 1 && height >= 1 && width <= 1024 &&
+             height <= 1024 && slot >= 0 && slot < 8 &&
+             paint_load(scratch, text, length);
+    free(text);
+    unsigned char *rgba = ok ? preview(paint, scratch, width, height) : NULL;
+    if (scratch) {
+      paint_clear(scratch);
+      free(scratch);
+    }
+    char name[16];
+    snprintf(name, sizeof name, "preview%d", slot);
+    int id = rgba ? publish(paint, name, rgba, width, height) : 0;
+    return id ? reply(runtime, "{\"image\":%d,\"tall\":%s}", id,
+                      ok && height > width ? "true" : "false")
+              : failed(runtime, "document");
+  }
+  if (is(op, "ink")) {
+    InkTile tile = {
+        (int)get(runtime, request, "width", 0), (int)get(runtime, request, "height", 0),
+        get(runtime, request, "pageX", 0),      get(runtime, request, "pageY", 0),
+        get(runtime, request, "scaleX", 1),     get(runtime, request, "scaleY", 1)};
+    if (tile.width < 1 || tile.height < 1 || tile.width > 4096 || tile.height > 4096 ||
+        tile.scale_x <= 0 || tile.scale_y <= 0) {
+      return failed(runtime, "request");
+    }
+    cairo_surface_t *surface = ink_draw(page, &paint->art, &tile);
+    unsigned char *rgba = surface ? ink_rgba(surface) : NULL;
+    if (surface) {
+      cairo_surface_destroy(surface);
+    }
+    int id = rgba ? publish(paint, "ink", rgba, tile.width, tile.height) : 0;
+    return id ? reply(runtime, "{\"image\":%d}", id) : failed(runtime, "image");
+  }
+  return failed(runtime, "request");
+}
+
+static void dispose(void *data) {
+  Paint *paint = data;
+  history_clear(paint);
+  deselect(paint);
+  paint_clear(&paint->page);
+  paint_masks_free(&paint->masks);
+  for (int i = 0; i < IMAGE_SLOTS; i++) {
+    free(paint->images[i].bytes);
+  }
+  zx_image_provider_close(paint->runtime, paint);
+  free(paint);
+}
+
+void zx_paint_prepare(ZxRuntime *runtime, void *platform) {
+  (void)platform;
+  Paint *paint = calloc(1, sizeof *paint);
+  if (!paint) {
+    zx_error("cannot allocate the paint page");
+  }
+  paint->runtime = runtime;
+  paint->selected = -1;
+  paint_clear(&paint->page);
+  paint->base = zx_image_provider(runtime, load_image, image_result, paint);
+  zx_register_service(runtime, "paint", call, paint, dispose);
+}
