@@ -4,8 +4,12 @@
 #include "zx/json.h"
 #include "zx/runtime.h"
 
+#include <cairo-pdf.h>
+#include <errno.h>
 #include <math.h>
 #include <stdarg.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -317,35 +321,14 @@ static unsigned char *placement_image(const Paint *paint, const PaintPlacement *
 }
 
 /* A picture's thumbnail: its fills and outlines scaled into WIDTH by HEIGHT. */
+static cairo_surface_t *picture_surface(const Paint *, const PaintPage *);
+
 static unsigned char *preview(const Paint *paint, const PaintPage *page, int width,
                               int height) {
-  unsigned char *colors = ink_colors(page, &paint->art, PALETTE);
-  InkTile whole = {page->width, page->height, 0, 0, 1, 1};
-  cairo_surface_t *outline = colors ? ink_draw(page, &paint->art, &whole) : NULL;
-  if (!outline) {
-    free(colors);
+  cairo_surface_t *full = picture_surface(paint, page);
+  if (!full) {
     return NULL;
   }
-  cairo_surface_t *full =
-      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, page->width, page->height);
-  unsigned char *data = cairo_image_surface_get_data(full);
-  int stride = cairo_image_surface_get_stride(full);
-  const unsigned char *ink = cairo_image_surface_get_data(outline);
-  int ink_stride = cairo_image_surface_get_stride(outline);
-  for (int y = 0; y < page->height; y++) {
-    for (int x = 0; x < page->width; x++) {
-      const unsigned char *c = colors + ((size_t)y * page->width + x) * 4;
-      unsigned a = ink[(size_t)y * ink_stride + (size_t)x * 4 + 3];
-      uint32_t pixel = 0xff000000u;
-      for (int k = 0; k < 3; k++) {
-        pixel |= (uint32_t)(c[k] * (255 - a) / 255) << (16 - 8 * k);
-      }
-      memcpy(data + (size_t)y * stride + (size_t)x * 4, &pixel, 4);
-    }
-  }
-  cairo_surface_mark_dirty(full);
-  free(colors);
-  cairo_surface_destroy(outline);
   cairo_surface_t *small =
       cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
   cairo_t *draw = cairo_create(small);
@@ -379,6 +362,163 @@ static unsigned char *preview(const Paint *paint, const PaintPage *page, int wid
   }
   cairo_surface_destroy(small);
   return rgba;
+}
+
+/* The page's fills with its outlines over them, as an opaque image surface. */
+static cairo_surface_t *picture_surface(const Paint *paint, const PaintPage *page) {
+  unsigned char *colors = ink_colors(page, &paint->art, PALETTE);
+  InkTile whole = {page->width, page->height, 0, 0, 1, 1};
+  cairo_surface_t *outline = colors ? ink_draw(page, &paint->art, &whole) : NULL;
+  if (!outline) {
+    free(colors);
+    return NULL;
+  }
+  cairo_surface_t *full =
+      cairo_image_surface_create(CAIRO_FORMAT_RGB24, page->width, page->height);
+  unsigned char *data = cairo_image_surface_get_data(full);
+  int stride = cairo_image_surface_get_stride(full);
+  const unsigned char *ink = cairo_image_surface_get_data(outline);
+  int ink_stride = cairo_image_surface_get_stride(outline);
+  for (int y = 0; y < page->height; y++) {
+    for (int x = 0; x < page->width; x++) {
+      const unsigned char *c = colors + ((size_t)y * page->width + x) * 4;
+      unsigned a = ink[(size_t)y * ink_stride + (size_t)x * 4 + 3];
+      uint32_t pixel = 0xff000000u;
+      for (int k = 0; k < 3; k++) {
+        pixel |= (uint32_t)(c[k] * (255 - a) / 255) << (16 - 8 * k);
+      }
+      memcpy(data + (size_t)y * stride + (size_t)x * 4, &pixel, 4);
+    }
+  }
+  cairo_surface_mark_dirty(full);
+  free(colors);
+  cairo_surface_destroy(outline);
+  return full;
+}
+
+static int make_folder(const char *path) {
+  char copy[4096];
+  snprintf(copy, sizeof copy, "%s", path);
+  for (char *at = copy + 1; *at; at++) {
+    if (*at == '/') {
+      *at = 0;
+      if (mkdir(copy, 0700) && errno != EEXIST) {
+        return 0;
+      }
+      *at = '/';
+    }
+  }
+  return !mkdir(copy, 0700) || errno == EEXIST;
+}
+
+static int app_name(const char *name) {
+  if (!*name || strlen(name) > 64) {
+    return 0;
+  }
+  for (const char *at = name; *at; at++) {
+    if (!((*at >= 'a' && *at <= 'z') || (*at >= '0' && *at <= '9') || *at == '-' ||
+          *at == '_')) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/*
+ * Writes the picture as a PNG, its story as text and both on a printable
+ * Letter page (PDF) into the app's exports folder; PATHS gets the PDF's path.
+ */
+static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t size) {
+  const char *base = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+  char folder[4096];
+  if (base && *base) {
+    snprintf(folder, sizeof folder, "%s/ziran/%s/exports", base, app);
+  } else if (home && *home) {
+    snprintf(folder, sizeof folder, "%s/.local/share/ziran/%s/exports", home, app);
+  } else {
+    return 0;
+  }
+  if (!make_folder(folder)) {
+    return 0;
+  }
+  struct timeval now;
+  gettimeofday(&now, NULL);
+  static int number;
+  char stem[4200], path[4300];
+  snprintf(stem, sizeof stem, "%s/picture-%lld-%d", folder,
+           (long long)now.tv_sec * 1000 + now.tv_usec / 1000, ++number);
+  const PaintPage *page = &paint->page;
+  cairo_surface_t *picture = picture_surface(paint, page);
+  if (!picture) {
+    return 0;
+  }
+  snprintf(path, sizeof path, "%s.png", stem);
+  int ok = cairo_surface_write_to_png(picture, path) == CAIRO_STATUS_SUCCESS;
+  snprintf(path, sizeof path, "%s.txt", stem);
+  FILE *story = ok ? fopen(path, "w") : NULL;
+  if (story) {
+    for (int row = 0; row < PAINT_STORY_LINES; row++) {
+      for (int column = 0; column < PAINT_STORY_COLUMNS && page->story[row][column];
+           column++) {
+        unsigned char byte = (unsigned char)page->story[row][column];
+        if (byte < 128) {
+          fputc(byte, story);
+        } else {
+          fputc(0xc0 | byte >> 6, story);
+          fputc(0x80 | (byte & 63), story);
+        }
+      }
+      fputc('\n', story);
+    }
+    ok = !fclose(story);
+  } else {
+    ok = 0;
+  }
+  snprintf(path, sizeof path, "%s.pdf", stem);
+  if (ok) {
+    cairo_surface_t *pdf = cairo_pdf_surface_create(path, 612, 792);
+    cairo_t *draw = cairo_create(pdf);
+    int tall = page->height > page->width;
+    double x = tall ? 171 : 66, width = tall ? 270 : 480;
+    cairo_save(draw);
+    cairo_translate(draw, x, 72);
+    cairo_scale(draw, width / page->width, 360.0 / page->height);
+    cairo_set_source_surface(draw, picture, 0, 0);
+    cairo_paint(draw);
+    cairo_restore(draw);
+    cairo_select_font_face(draw, "Courier", CAIRO_FONT_SLANT_NORMAL,
+                           CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(draw, 12);
+    cairo_set_source_rgb(draw, 0, 0, 0);
+    for (int row = 0; row < PAINT_STORY_LINES; row++) {
+      char line[PAINT_STORY_COLUMNS * 2 + 1];
+      int at = 0;
+      for (int column = 0; column < PAINT_STORY_COLUMNS && page->story[row][column];
+           column++) {
+        unsigned char byte = (unsigned char)page->story[row][column];
+        if (byte < 128) {
+          line[at++] = (char)byte;
+        } else {
+          line[at++] = (char)(0xc0 | byte >> 6);
+          line[at++] = (char)(0x80 | (byte & 63));
+        }
+      }
+      line[at] = 0;
+      cairo_move_to(draw, 66, 472 + row * 18);
+      cairo_show_text(draw, line);
+    }
+    cairo_show_page(draw);
+    ok = cairo_status(draw) == CAIRO_STATUS_SUCCESS;
+    cairo_destroy(draw);
+    cairo_surface_finish(pdf);
+    ok = ok && cairo_surface_status(pdf) == CAIRO_STATUS_SUCCESS;
+    cairo_surface_destroy(pdf);
+  }
+  cairo_surface_destroy(picture);
+  if (ok) {
+    snprintf(pdf_path, size, "%s", path);
+  }
+  return ok;
 }
 
 static int plan_from(Paint *paint, ZxRuntime *runtime, ZxValue request,
@@ -614,6 +754,20 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
     return id ? reply(runtime, "{\"image\":%d,\"tall\":%s}", id,
                       ok && height > width ? "true" : "false")
               : failed(runtime, "document");
+  }
+  if (is(op, "export")) {
+    ZxValue app = field(runtime, request, "app");
+    char name[72] = {0}, path[4400];
+    for (size_t i = 0; app.type == ZX_STRING && i < app.heap->length && i < 70; i++) {
+      name[i] = app.heap->text[i] < 128 ? (char)app.heap->text[i] : '?';
+    }
+    if (page->scene < 0 || !app_name(name) ||
+        !export_picture(paint, name, path, sizeof path)) {
+      return failed(runtime, "export");
+    }
+    ZxValue keys[] = {zx_utf8(runtime, "pdf")};
+    ZxValue values[] = {zx_utf8(runtime, path)};
+    return zx_json_stringify(runtime, zx_object(runtime, keys, values, 1));
   }
   if (is(op, "ink")) {
     InkTile tile = {

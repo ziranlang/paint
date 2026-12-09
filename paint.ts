@@ -269,6 +269,17 @@ export function previewImage(
   return image === undefined ? undefined : { image: image, tall: flag(result, "tall") };
 }
 
+/**
+ * Saves the picture as a PNG, its story as text and both on a printable PDF
+ * page in the app's exports folder; the PDF's path, or undefined.
+ */
+export function exportPicture(app: string): string | undefined {
+  const result = call({ op: "export", app: app });
+  return result !== undefined && typeof result.pdf === "string"
+    ? result.pdf
+    : undefined;
+}
+
 /** The page's fills, page-sized. */
 export function colorsImage(): ImageHandle | undefined {
   return handle(call({ op: "colors" }));
