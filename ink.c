@@ -142,15 +142,15 @@ static void hide(cairo_surface_t *surface, const InkTile *tile,
   unsigned char *data = cairo_image_surface_get_data(surface);
   int stride = cairo_image_surface_get_stride(surface);
   for (int y = 0; y < tile->height; y++) {
-    int py = (int)floor((y + 0.5) / tile->scale_y + tile->page_y);
+    double py = floor((y + 0.5) / tile->scale_y + tile->page_y);
+    if (!(py >= object->y && py < object->y + object->h && py < page_height)) {
+      continue;
+    }
+    const unsigned char *row = object->pixels + ((int)py - object->y) * object->w;
     for (int x = 0; x < tile->width; x++) {
-      int px = (int)floor((x + 0.5) / tile->scale_x + tile->page_x);
-      if (px < object->x || py < object->y || px >= object->x + object->w ||
-          py >= object->y + object->h || px >= page_width || py >= page_height) {
-        continue;
-      }
-      if (object->pixels[(py - object->y) * object->w + px - object->x] !=
-          PAINT_TRANSPARENT) {
+      double px = floor((x + 0.5) / tile->scale_x + tile->page_x);
+      if (px >= object->x && px < object->x + object->w && px < page_width &&
+          row[(int)px - object->x] != PAINT_TRANSPARENT) {
         memset(data + (size_t)y * stride + (size_t)x * 4, 0, 4);
       }
     }
@@ -216,7 +216,12 @@ cairo_surface_t *ink_draw(const PaintPage *page, const InkArt *art,
     cairo_set_source_rgba(draw, 0, 0, 0, 1);
     cairo_stroke(draw);
   }
+  cairo_status_t status = cairo_status(draw);
   cairo_destroy(draw);
+  if (status != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(surface);
+    return NULL;
+  }
   cairo_surface_flush(surface);
   return surface;
 }

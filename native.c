@@ -296,11 +296,13 @@ static void art_files(ZxRuntime *runtime, ZxValue list, InkFile *files, int coun
 static unsigned char *placement_image(const Paint *paint, const PaintPlacement *plan,
                                       double scale, int *width, int *height) {
   const InkFile *file = &paint->art.stencils[plan->art - 1];
-  *width = (int)ceil(plan->w * scale);
-  *height = (int)ceil(plan->h * scale);
-  if (!file->bytes || *width < 1 || *height < 1 || *width > 4096 || *height > 4096) {
+  double pixel_width = ceil(plan->w * scale), pixel_height = ceil(plan->h * scale);
+  if (!file->bytes || !(pixel_width >= 1 && pixel_width <= 4096 && pixel_height >= 1 &&
+                        pixel_height <= 4096)) {
     return NULL;
   }
+  *width = (int)pixel_width;
+  *height = (int)pixel_height;
   /* A one-object page draws the outlines; the body is the plan's pixels. */
   PaintPage *scratch = calloc(1, sizeof *scratch);
   if (!scratch) {
@@ -317,16 +319,20 @@ static unsigned char *placement_image(const Paint *paint, const PaintPlacement *
   scratch->layers[0].matrix.f -= (float)plan->y;
   InkTile tile = {*width, *height, 0, 0, scale, scale};
   cairo_surface_t *ink = ink_draw(scratch, &paint->art, &tile);
+  free(scratch);
+  if (!ink) {
+    return NULL;
+  }
   unsigned char *rgba = malloc((size_t)*width * *height * 4);
-  if (ink && rgba) {
+  if (rgba) {
     const unsigned char *data = cairo_image_surface_get_data(ink);
     int stride = cairo_image_surface_get_stride(ink);
     for (int y = 0; y < *height; y++) {
       for (int x = 0; x < *width; x++) {
         unsigned char *out = rgba + ((size_t)y * *width + x) * 4;
-        int px = (int)floor((x + 0.5) / scale), py = (int)floor((y + 0.5) / scale);
+        double px = floor((x + 0.5) / scale), py = floor((y + 0.5) / scale);
         unsigned char pixel = px < plan->w && py < plan->h
-                                  ? plan->pixels[py * plan->w + px]
+                                  ? plan->pixels[(int)py * plan->w + (int)px]
                                   : PAINT_TRANSPARENT;
         unsigned a = data[(size_t)y * stride + (size_t)x * 4 + 3];
         unsigned body = pixel == PAINT_TRANSPARENT ? 0 : 255;
@@ -337,10 +343,7 @@ static unsigned char *placement_image(const Paint *paint, const PaintPlacement *
       }
     }
   }
-  if (ink) {
-    cairo_surface_destroy(ink);
-  }
-  free(scratch);
+  cairo_surface_destroy(ink);
   return rgba;
 }
 
