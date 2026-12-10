@@ -1,6 +1,6 @@
 # Paint
 
-Coloring pages for Tao applications: crayon colors over black outlines,
+Coloring pages for Ziran applications: crayon colors over black outlines,
 bucket fills that stop at the lines, stencils placed as layers, a pencil,
 turning and erasing stencils, eight undo steps and a saved picture document.
 
