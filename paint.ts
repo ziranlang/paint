@@ -1,6 +1,5 @@
-import { parseJson } from "ziran";
 import type { ImageHandle, Resource } from "ziran";
-import { service } from "ziran";
+import { native, service } from "ziran";
 
 /*
  * A coloring page: crayon colors over black outlines, stencils placed as
@@ -54,46 +53,9 @@ export const STENCILS = 70;
 
 const host = service("paint");
 
-function call(request: unknown): Record<string, unknown> | undefined {
-  const reply = host(JSON.stringify(request));
-  if (reply === undefined) {
-    return undefined;
-  }
-  const parsed = parseJson(reply);
-  if (!parsed.ok || typeof parsed.value !== "object" || parsed.value === null) {
-    return undefined;
-  }
-  const value = parsed.value as Record<string, unknown>;
-  return value.error === undefined ? value : undefined;
-}
-
-function count(result: Record<string, unknown> | undefined, name: string): number {
-  return result !== undefined && typeof result[name] === "number"
-    ? (result[name] as number)
-    : -1;
-}
-
-function flag(result: Record<string, unknown> | undefined, name: string): boolean {
-  return result !== undefined && result[name] === true;
-}
-
-function box(result: Record<string, unknown> | undefined): Box {
-  return {
-    x: count(result, "x"),
-    y: count(result, "y"),
-    w: count(result, "w"),
-    h: count(result, "h")
-  };
-}
-
-function page(result: Record<string, unknown> | undefined): PageState | undefined {
-  return result === undefined ? undefined : (result as unknown as PageState);
-}
-
-function handle(result: Record<string, unknown> | undefined): ImageHandle | undefined {
-  const image = count(result, "image");
-  return image > 0 ? { __ziranImage: image, mime: "image/x-ziran-rgba" } : undefined;
-}
+type Transport = (request: string) => string | undefined;
+const invoke: (host: Transport, operation: string, args: unknown[]) => unknown =
+  native("paint.invoke");
 
 /**
  * Gives the page its art: the line-art masks file and the KVP vector art of
@@ -105,82 +67,52 @@ export function setArt(
   tallScenes: (Resource | undefined)[],
   stencils: (Resource | undefined)[]
 ): boolean {
-  const ids = (list: (Resource | undefined)[]) =>
-    list.map((file) => (file === undefined ? -1 : file.__ziranResource));
-  return (
-    call({
-      op: "art",
-      masks: masks.__ziranResource,
-      scenes: ids(scenes),
-      tallScenes: ids(tallScenes),
-      stencils: ids(stencils)
-    }) !== undefined
-  );
+  return invoke(host, "art", [masks, scenes, tallScenes, stencils]) as boolean;
 }
 
 export function pageState(): PageState | undefined {
-  return page(call({ op: "state" }));
+  return invoke(host, "state", []) as PageState | undefined;
 }
 
 /** Starts a new picture: the scene's lines, or a blank page. */
 export function openScene(scene: number, tall: boolean): PageState | undefined {
-  return page(call({ op: "open", scene: scene, tall: tall }));
+  return invoke(host, "open", [scene, tall]) as PageState | undefined;
 }
 
 /** Empties the page: no scene, no picture, the chosen crayon kept. */
 export function clearPage(): PageState | undefined {
-  return page(call({ op: "clear" }));
+  return invoke(host, "clear", []) as PageState | undefined;
 }
 
 export function setCrayon(crayon: number) {
-  call({ op: "crayon", crayon: crayon });
+  invoke(host, "crayon", [crayon]);
 }
 
 export function setStory(lines: string[]) {
-  call({ op: "story", lines: lines });
+  invoke(host, "story", [lines]);
 }
 
 export function colorAt(x: number, y: number): number {
-  return count(call({ op: "colorAt", x: x, y: y }), "color");
+  return invoke(host, "colorAt", [x, y]) as number;
 }
 
 export function objectAt(x: number, y: number): number {
-  return count(call({ op: "objectAt", x: x, y: y }), "object");
+  return invoke(host, "objectAt", [x, y]) as number;
 }
 
 /** Fills the area around a page point up to its lines; pixels changed. */
 export function fill(x: number, y: number, color: number): number {
-  return Math.max(0, count(call({ op: "fill", x: x, y: y, color: color }), "changed"));
+  return invoke(host, "fill", [x, y, color]) as number;
 }
 
 /** Removes the stencil under a page point. */
 export function eraseAt(x: number, y: number): boolean {
-  return flag(call({ op: "erase", x: x, y: y }), "erased");
-}
-
-function placementRequest(op: string, plan: Placement, extra: Record<string, unknown>) {
-  const request: Record<string, unknown> = {
-    op: op,
-    stencil: plan.stencil,
-    hugeWidth: plan.hugeWidth,
-    hugeHeight: plan.hugeHeight,
-    cx: Math.round(plan.cx),
-    cy: Math.round(plan.cy),
-    width: Math.round(plan.width),
-    degrees: plan.degrees,
-    flip: plan.flip
-  };
-  const keys = Object.keys(extra);
-  for (let i = 0; i < keys.length; i++) {
-    request[keys[i]] = extra[keys[i]];
-  }
-  return call(request);
+  return invoke(host, "erase", [x, y]) as boolean;
 }
 
 /** Where a stencil would lie, and whether it fits on the page now. */
 export function planPlacement(plan: Placement): { valid: boolean; box: Box } {
-  const result = placementRequest("plan", plan, {});
-  return { valid: flag(result, "valid"), box: box(result) };
+  return invoke(host, "plan", [plan]) as { valid: boolean; box: Box };
 }
 
 /** The stencil as it would lie, drawn at SCALE screen pixels per page pixel. */
@@ -188,64 +120,58 @@ export function placementImage(
   plan: Placement,
   scale: number
 ): { image: ImageHandle; box: Box } | undefined {
-  const result = placementRequest("placement", plan, { scale: scale });
-  const image = handle(result);
-  return image === undefined ? undefined : { image: image, box: box(result) };
+  return invoke(host, "placement", [plan, scale]) as
+    { image: ImageHandle; box: Box } | undefined;
 }
 
 /** Places the stencil on the page as a new layer. */
 export function place(plan: Placement): boolean {
-  return flag(placementRequest("place", plan, {}), "placed");
+  return invoke(host, "place", [plan]) as boolean;
 }
 
 /** Chooses the stencil under a page point to turn; its bounds, object -1 for none. */
 export function selectAt(x: number, y: number): { object: number; box: Box } {
-  const result = call({ op: "select", x: x, y: y });
-  return { object: count(result, "object"), box: box(result) };
+  return invoke(host, "select", [x, y]) as { object: number; box: Box };
 }
 
 /** Turns the chosen stencil to DEGREES from how it lay when chosen. */
 export function turnSelected(degrees: number): { changed: boolean; box: Box } {
-  const result = call({ op: "turn", degrees: degrees });
-  return { changed: flag(result, "changed"), box: box(result) };
+  return invoke(host, "turn", [degrees]) as { changed: boolean; box: Box };
 }
 
 export function deselect() {
-  call({ op: "deselect" });
+  invoke(host, "deselect", []);
 }
 
 export function pencilBegin(x: number, y: number): boolean {
-  return flag(call({ op: "pencilBegin", x: Math.floor(x), y: Math.floor(y) }), "drawn");
+  return invoke(host, "pencilBegin", [x, y]) as boolean;
 }
 
 export function pencilMove(x: number, y: number): boolean {
-  return flag(call({ op: "pencilMove", x: Math.floor(x), y: Math.floor(y) }), "drawn");
+  return invoke(host, "pencilMove", [x, y]) as boolean;
 }
 
 /** Keeps the page as the newest undo step (up to eight). */
 export function remember() {
-  call({ op: "push" });
+  invoke(host, "push", []);
 }
 
 export function undo(): boolean {
-  return flag(call({ op: "undo" }), "undone");
+  return invoke(host, "undo", []) as boolean;
 }
 
 export function forgetHistory() {
-  call({ op: "forget" });
+  invoke(host, "forget", []);
 }
 
 /** The picture document, or undefined. */
 export function saveDocument(): string | undefined {
-  const result = call({ op: "save" });
-  return result !== undefined && typeof result.document === "string"
-    ? result.document
-    : undefined;
+  return invoke(host, "save", []) as string | undefined;
 }
 
 /** Opens a picture document; the page is unchanged when it is damaged. */
 export function loadDocument(document: string): PageState | undefined {
-  return page(call({ op: "load", document: document }));
+  return invoke(host, "load", [document]) as PageState | undefined;
 }
 
 /**
@@ -258,15 +184,8 @@ export function previewImage(
   height: number,
   slot: number
 ): { image: ImageHandle; tall: boolean } | undefined {
-  const result = call({
-    op: "preview",
-    document: document,
-    width: width,
-    height: height,
-    slot: slot
-  });
-  const image = handle(result);
-  return image === undefined ? undefined : { image: image, tall: flag(result, "tall") };
+  return invoke(host, "preview", [document, width, height, slot]) as
+    { image: ImageHandle; tall: boolean } | undefined;
 }
 
 /**
@@ -274,15 +193,12 @@ export function previewImage(
  * page in the app's exports folder; the PDF's path, or undefined.
  */
 export function exportPicture(app: string): string | undefined {
-  const result = call({ op: "export", app: app });
-  return result !== undefined && typeof result.pdf === "string"
-    ? result.pdf
-    : undefined;
+  return invoke(host, "export", [app]) as string | undefined;
 }
 
 /** The page's fills, page-sized. */
 export function colorsImage(): ImageHandle | undefined {
-  return handle(call({ op: "colors" }));
+  return invoke(host, "colors", []) as ImageHandle | undefined;
 }
 
 /** The outlines for the page part from PAGE_X, PAGE_Y at SCALE, WIDTH by HEIGHT. */
@@ -294,15 +210,6 @@ export function inkImage(
   scaleX: number,
   scaleY: number
 ): ImageHandle | undefined {
-  return handle(
-    call({
-      op: "ink",
-      width: Math.ceil(width),
-      height: Math.ceil(height),
-      pageX: pageX,
-      pageY: pageY,
-      scaleX: scaleX,
-      scaleY: scaleY
-    })
-  );
+  return invoke(host, "ink", [width, height, pageX, pageY, scaleX, scaleY]) as
+    ImageHandle | undefined;
 }

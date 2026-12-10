@@ -1,0 +1,4 @@
+{
+  "register": "zx_paint_register",
+  "sources": ["client.c"]
+}
