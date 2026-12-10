@@ -1,6 +1,6 @@
 import { parseJson } from "ziran";
 import type { ImageHandle, Resource } from "ziran";
-import { service } from "ziran/host";
+import { service } from "ziran";
 
 /*
  * A coloring page: crayon colors over black outlines, stencils placed as
