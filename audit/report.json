@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "module": "paint",
+  "audit_kind": "source-review",
+  "reviewer": "Codex-assisted internal review",
+  "reviewed_at": "2026-12-10",
+  "source_commit": "e2e4f7e2f07703c22bea2e566a3ed9e3b5730f79",
+  "source_files": {
+    "client.c": "130ca5da096dec1beef7fce05bf3192529d0fe032171a5df12ca307dd9f675ee",
+    "engine.c": "66345b55178109a5e6650f527b7ae22a0bbdc0964d4c319f9954e862a42679b4",
+    "engine.h": "32d3ef2ab698b8add5b6fd4a8a37ff7c021a9bdc7aca50844ce1f7a151eef8f1",
+    "ink.c": "7dc356ab688ae9efe7b7992279e401fff8c95a5adf235189086d6cb31bf2b9d4",
+    "ink.h": "3a788ac4822980051c82884628c1acc43e3322a35aac486f41e12bb2dd2077e4",
+    "native.c": "a050c474aabb75b5b81585bfa502e04a6addceea32683a5b4bf963c870ef2ac8",
+    "native.json": "b9b4747a7aa9e337b35d95bc04fe67ab2f4b423bc3e2a935db9ae7b62bffa151",
+    "paint.ts": "86b89ea7399301356b9ff2d68e06961868b72bc64a288028e257cd4c66998883",
+    "service.json": "e792e203210b114f7355ccb8fdeea386598aa933477bc17e0ec9b866c5407672",
+    "zx-package.json": "df143eed617f8a631e3fa214cca085b0849500436d88efd737ef36943b3f3880"
+  },
+  "status": "reviewed-with-findings",
+  "findings": [
+    {
+      "id": "PAINT-1",
+      "severity": "low",
+      "status": "open",
+      "title": "Export location depends on the host data directory",
+      "files": [
+        "native.c"
+      ],
+      "evidence": "The service validates the app folder component and constructs output paths under the data root from the environment. Directory creation and output APIs operate by pathname and follow filesystem links.",
+      "recommendation": "Keep the app export tree inside a data directory owned and controlled by the application process."
+    },
+    {
+      "id": "PAINT-2",
+      "severity": "low",
+      "status": "open",
+      "title": "Integer fields are narrowed before range validation",
+      "files": [
+        "native.c"
+      ],
+      "evidence": "The provider rejects non-finite values but converts finite coordinates, preview sizes and other numeric fields to int before checking field limits. Out-of-range floating-point conversion has undefined behavior in C.",
+      "recommendation": "Check representability and field bounds before converting to int while preserving truncation for values in range."
+    }
+  ],
+  "limitations": [
+    "The review covers the module client, Linux provider, page engine and art parsers. Cairo, system fonts and the host image cache are outside this source review. Chromium and Android fixtures exercise client integration without rendering."
+  ],
+  "quantum": {
+    "classification": "not-applicable",
+    "algorithms": [],
+    "notes": "This scope handles application data and provider calls."
+  },
+  "references": [
+    {
+      "title": "Reviewed native service",
+      "url": "https://git.waozi.xyz/ziran/paint/src/commit/e2e4f7e2f07703c22bea2e566a3ed9e3b5730f79/native.c",
+      "accessed_at": "2026-12-10"
+    },
+    {
+      "title": "Reviewed typed client",
+      "url": "https://git.waozi.xyz/ziran/paint/src/commit/e2e4f7e2f07703c22bea2e566a3ed9e3b5730f79/client.c",
+      "accessed_at": "2026-12-10"
+    }
+  ],
+  "scope": "The typed client translates page operations, resource references and drawing coordinates into the Paint service protocol. The Linux provider parses bounded page documents, indexes app-supplied art, owns the page and undo history, and renders images and exports with Cairo.",
+  "verification": "Local checks matched 3,209,644 encoded image bytes, documents, PNG and text exports and rendered PDF pages with Jungle art. Lua exercised story, fill, undo and documents. Linux and Chromium matched 38 fixture requests and replies, and Android fixture APKs linked both ARM ABIs."
+}
