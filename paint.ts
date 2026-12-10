@@ -192,8 +192,8 @@ export function previewImage(
  * Saves the picture as a PNG, its story as text and both on a printable PDF
  * page in the app's exports folder; the PDF's path, or undefined.
  */
-export function exportPicture(app: string): string | undefined {
-  return invoke(host, "export", [app]) as string | undefined;
+export function exportPicture(app: string, download = true): string | undefined {
+  return invoke(host, download ? "exportFiles" : "export", [app]) as string | undefined;
 }
 
 /** The page's fills, page-sized. */

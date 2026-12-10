@@ -84,26 +84,28 @@ static int read_mask(const PaintMasks *masks, int index, unsigned char *out,
   }
   const unsigned char *text = masks->bytes + masks->lines[index];
   const unsigned char *end = masks->bytes + masks->lines[index + 1] - 1;
-  int at = 0, ink = 0, length = 0, shift = 0;
+  int at = 0, ink = 0, shift = 0;
+  unsigned length = 0;
   for (; text < end; text++) {
     int digit = run_digit(*text);
-    if (digit < 0) {
+    if (digit < 0 || shift >= 32 ||
+        (unsigned)(digit & 31) > ((unsigned)(count - at) >> shift)) {
       return 0;
     }
-    length |= (digit & 31) << shift;
+    length |= (unsigned)(digit & 31) << shift;
     shift += 5;
     if (digit >= 32) {
       continue;
     }
-    if (at + length > count) {
+    if (length > (unsigned)(count - at)) {
       return 0;
     }
     memset(out + at, ink, (size_t)length);
-    at += length;
+    at += (int)length;
     ink = !ink;
     length = shift = 0;
   }
-  return at == count;
+  return at == count && shift == 0;
 }
 
 /* Masks are the wide scenes, then ink and body for each stencil size, then
@@ -446,7 +448,7 @@ int paint_placement(PaintPage *page, const PaintMasks *masks, int stencil, int s
                     PaintPlacement *out) {
   *out = (PaintPlacement){0};
   if (stencil < 0 || stencil >= PAINT_STENCILS || width < 1 || sw < 1 || sh < 1 ||
-      !isfinite(degrees)) {
+      sw > PAINT_PIXELS / sh || !isfinite(degrees)) {
     return 0;
   }
   degrees = wrap_degrees(degrees);
@@ -463,8 +465,8 @@ int paint_placement(PaintPage *page, const PaintMasks *masks, int stencil, int s
   int w = clamp((int)ceilf(wide * scale - 0.0001f), 1, page->width);
   int h = clamp((int)ceilf(high * scale - 0.0001f), 1, page->height);
   out->art = stencil + 1;
-  out->x = clamp(cx - w / 2, 0, page->width - w);
-  out->y = clamp(cy - h / 2, 0, page->height - h);
+  out->x = clamp(clamp(cx, 0, page->width) - w / 2, 0, page->width - w);
+  out->y = clamp(clamp(cy, 0, page->height) - h / 2, 0, page->height - h);
   out->w = w;
   out->h = h;
   out->start = layer_space(page, w * h, -1);

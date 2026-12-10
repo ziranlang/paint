@@ -1,19 +1,31 @@
 #include "engine.h"
 #include "ink.h"
-#include "services.h"
 #include "zx/json.h"
 #include "zx/runtime.h"
 
+#ifdef __EMSCRIPTEN__
+#include "platform/web/service.h"
+#include <cairo-ft.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+
+extern int zx_paint_download(const char *stem);
+#else
+#include "services.h"
+#endif
+
 #include <cairo-pdf.h>
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include <sys/time.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /*
  * The paint service: one coloring page and its undo history. Requests are
@@ -56,6 +68,12 @@ typedef struct {
   PaintLayer source;
   PaintExtent extent;
   Image images[IMAGE_SLOTS];
+#ifdef __EMSCRIPTEN__
+  char export_stem[4200];
+  uint16_t *response;
+  size_t response_capacity;
+  cairo_font_face_t *story_font;
+#endif
 } Paint;
 
 static ZxValue field(ZxRuntime *runtime, ZxValue value, const char *name) {
@@ -70,6 +88,12 @@ static double number(ZxValue value, double fallback) {
 static double get(ZxRuntime *runtime, ZxValue request, const char *name,
                   double fallback) {
   return number(field(runtime, request, name), fallback);
+}
+
+static int integer(ZxRuntime *runtime, ZxValue request, const char *name,
+                   int fallback) {
+  double value = get(runtime, request, name, fallback);
+  return value >= INT_MIN && value <= INT_MAX ? (int)value : fallback;
 }
 
 static int is(ZxValue value, const char *text) {
@@ -424,13 +448,32 @@ static int app_name(const char *name) {
   return 1;
 }
 
+static void remove_export(const char *stem) {
+  static const char *extensions[] = {".png", ".txt", ".pdf"};
+  if (*stem) {
+    for (size_t i = 0; i < sizeof extensions / sizeof *extensions; i++) {
+      char path[4300];
+      snprintf(path, sizeof path, "%s%s", stem, extensions[i]);
+      remove(path);
+    }
+  }
+}
+
 /*
  * Writes the picture as a PNG, its story as text and both on a printable
  * Letter page (PDF) into the app's exports folder; PATHS gets the PDF's path.
  */
-static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t size) {
-  const char *base = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t size,
+                          int download) {
   char folder[4096];
+#ifdef __EMSCRIPTEN__
+  if (!paint->story_font || cairo_font_face_status(paint->story_font)) {
+    return 0;
+  }
+  snprintf(folder, sizeof folder, "/tmp/ziran/%s/exports", app);
+#else
+  const char *base = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+  (void)download;
   if (base && *base) {
     snprintf(folder, sizeof folder, "%s/ziran/%s/exports", base, app);
   } else if (home && *home) {
@@ -438,6 +481,7 @@ static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t 
   } else {
     return 0;
   }
+#endif
   if (!make_folder(folder)) {
     return 0;
   }
@@ -445,8 +489,8 @@ static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t 
   gettimeofday(&now, NULL);
   static int number;
   char stem[4200], path[4300];
-  snprintf(stem, sizeof stem, "%s/picture-%lld-%d", folder,
-           (long long)now.tv_sec * 1000 + now.tv_usec / 1000, ++number);
+  snprintf(stem, sizeof stem, "%s/picture-%lld-%ld-%d", folder,
+           (long long)now.tv_sec * 1000 + now.tv_usec / 1000, (long)getpid(), ++number);
   const PaintPage *page = &paint->page;
   cairo_surface_t *picture = picture_surface(paint, page);
   if (!picture) {
@@ -486,8 +530,12 @@ static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t 
     cairo_set_source_surface(draw, picture, 0, 0);
     cairo_paint(draw);
     cairo_restore(draw);
+#ifdef __EMSCRIPTEN__
+    cairo_set_font_face(draw, paint->story_font);
+#else
     cairo_select_font_face(draw, "Courier", CAIRO_FONT_SLANT_NORMAL,
                            CAIRO_FONT_WEIGHT_NORMAL);
+#endif
     cairo_set_font_size(draw, 12);
     cairo_set_source_rgb(draw, 0, 0, 0);
     for (int row = 0; row < PAINT_STORY_LINES; row++) {
@@ -515,8 +563,19 @@ static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t 
     cairo_surface_destroy(pdf);
   }
   cairo_surface_destroy(picture);
+#ifdef __EMSCRIPTEN__
+  if (ok && download) {
+    ok = zx_paint_download(stem);
+  }
+  if (ok) {
+    remove_export(paint->export_stem);
+    snprintf(paint->export_stem, sizeof paint->export_stem, "%s", stem);
+  }
+#endif
   if (ok) {
     snprintf(pdf_path, size, "%s", path);
+  } else {
+    remove_export(stem);
   }
   return ok;
 }
@@ -524,10 +583,10 @@ static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t 
 static int plan_from(Paint *paint, ZxRuntime *runtime, ZxValue request,
                      PaintPlacement *plan) {
   return paint_placement(
-      &paint->page, &paint->masks, (int)get(runtime, request, "stencil", -1),
-      (int)get(runtime, request, "hugeWidth", 0),
-      (int)get(runtime, request, "hugeHeight", 0), (int)get(runtime, request, "cx", 0),
-      (int)get(runtime, request, "cy", 0), (int)get(runtime, request, "width", 0),
+      &paint->page, &paint->masks, integer(runtime, request, "stencil", -1),
+      integer(runtime, request, "hugeWidth", 0),
+      integer(runtime, request, "hugeHeight", 0), integer(runtime, request, "cx", 0),
+      integer(runtime, request, "cy", 0), integer(runtime, request, "width", 0),
       (float)get(runtime, request, "degrees", 0),
       zx_truth(field(runtime, request, "flip")), plan);
 }
@@ -569,7 +628,7 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
   }
   ZxValue request = field(runtime, zx_json_parse(runtime, input, 1), "value");
   ZxValue op = field(runtime, request, "op");
-  int x = (int)get(runtime, request, "x", -1), y = (int)get(runtime, request, "y", -1);
+  int x = integer(runtime, request, "x", -1), y = integer(runtime, request, "y", -1);
   if (is(op, "art")) {
     const ZxResource *masks = resource(runtime, field(runtime, request, "masks"));
     if (!masks || !paint_masks_index(&paint->masks, masks->bytes, masks->length)) {
@@ -588,7 +647,7 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
   }
   if (is(op, "open")) {
     deselect(paint);
-    int scene = (int)get(runtime, request, "scene", -1);
+    int scene = integer(runtime, request, "scene", -1);
     return paint_open(page, &paint->masks, scene,
                       zx_truth(field(runtime, request, "tall")))
                ? state(paint, runtime)
@@ -602,7 +661,7 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
     return state(paint, runtime);
   }
   if (is(op, "crayon")) {
-    int crayon = (int)get(runtime, request, "crayon", -1);
+    int crayon = integer(runtime, request, "crayon", -1);
     if (crayon < 0 || crayon >= PAINT_COLORS - 16) {
       return failed(runtime, "crayon");
     }
@@ -637,7 +696,7 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
   }
   if (is(op, "fill")) {
     return reply(runtime, "{\"changed\":%d}",
-                 paint_fill(page, x, y, (int)get(runtime, request, "color", -1)));
+                 paint_fill(page, x, y, integer(runtime, request, "color", -1)));
   }
   if (is(op, "erase")) {
     deselect(paint);
@@ -733,9 +792,9 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
     return id ? reply(runtime, "{\"image\":%d}", id) : failed(runtime, "image");
   }
   if (is(op, "preview")) {
-    int width = (int)get(runtime, request, "width", 0),
-        height = (int)get(runtime, request, "height", 0);
-    int slot = (int)get(runtime, request, "slot", -1);
+    int width = integer(runtime, request, "width", 0),
+        height = integer(runtime, request, "height", 0);
+    int slot = integer(runtime, request, "slot", -1);
     size_t length;
     char *text = latin(field(runtime, request, "document"), &length);
     PaintPage *scratch = calloc(1, sizeof *scratch);
@@ -755,14 +814,15 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
                       ok && height > width ? "true" : "false")
               : failed(runtime, "document");
   }
-  if (is(op, "export")) {
+  int download = is(op, "exportFiles");
+  if (download || is(op, "export")) {
     ZxValue app = field(runtime, request, "app");
     char name[72] = {0}, path[4400];
     for (size_t i = 0; app.type == ZX_STRING && i < app.heap->length && i < 70; i++) {
       name[i] = app.heap->text[i] < 128 ? (char)app.heap->text[i] : '?';
     }
     if (page->scene < 0 || !app_name(name) ||
-        !export_picture(paint, name, path, sizeof path)) {
+        !export_picture(paint, name, path, sizeof path, download)) {
       return failed(runtime, "export");
     }
     ZxValue keys[] = {zx_utf8(runtime, "pdf")};
@@ -771,9 +831,9 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
   }
   if (is(op, "ink")) {
     InkTile tile = {
-        (int)get(runtime, request, "width", 0), (int)get(runtime, request, "height", 0),
-        get(runtime, request, "pageX", 0),      get(runtime, request, "pageY", 0),
-        get(runtime, request, "scaleX", 1),     get(runtime, request, "scaleY", 1)};
+        integer(runtime, request, "width", 0), integer(runtime, request, "height", 0),
+        get(runtime, request, "pageX", 0),     get(runtime, request, "pageY", 0),
+        get(runtime, request, "scaleX", 1),    get(runtime, request, "scaleY", 1)};
     if (tile.width < 1 || tile.height < 1 || tile.width > 4096 || tile.height > 4096 ||
         tile.scale_x <= 0 || tile.scale_y <= 0) {
       return failed(runtime, "request");
@@ -791,6 +851,13 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
 
 static void dispose(void *data) {
   Paint *paint = data;
+#ifdef __EMSCRIPTEN__
+  remove_export(paint->export_stem);
+  free(paint->response);
+  if (paint->story_font) {
+    cairo_font_face_destroy(paint->story_font);
+  }
+#endif
   history_clear(paint);
   deselect(paint);
   paint_clear(&paint->page);
@@ -802,6 +869,72 @@ static void dispose(void *data) {
   free(paint);
 }
 
+#ifdef __EMSCRIPTEN__
+typedef struct {
+  FT_Library library;
+  FT_Face face;
+} StoryFont;
+
+static void close_story_font(void *data) {
+  StoryFont *font = data;
+  if (font->face) {
+    FT_Done_Face(font->face);
+  }
+  if (font->library) {
+    FT_Done_FreeType(font->library);
+  }
+  free(font);
+}
+
+static cairo_font_face_t *open_story_font(void) {
+  static cairo_user_data_key_t key;
+  StoryFont *font = calloc(1, sizeof *font);
+  if (!font) {
+    return NULL;
+  }
+  if (FT_Init_FreeType(&font->library) ||
+      FT_New_Face(font->library, "/ziran/paint/LiberationMono-Regular.ttf", 0,
+                  &font->face)) {
+    close_story_font(font);
+    return NULL;
+  }
+  cairo_font_face_t *face =
+      cairo_ft_font_face_create_for_ft_face(font->face, FT_LOAD_DEFAULT);
+  if (cairo_font_face_set_user_data(face, &key, font, close_story_font)) {
+    cairo_font_face_destroy(face);
+    close_story_font(font);
+    return NULL;
+  }
+  return face;
+}
+
+static ptrdiff_t call_web(void *state, ptrdiff_t length, const uint16_t **response) {
+  Paint *paint = state;
+  ZxValue input = zx_void();
+  if (length >= 0 && length <= REQUEST_LIMIT) {
+    uint16_t *units = malloc((length + 1) * sizeof *units);
+    if (units) {
+      zx_web_request_units(0, length, units);
+      input = zx_string(paint->runtime, units, length);
+      free(units);
+    }
+  }
+  ZxValue output = call(paint->runtime, paint, input);
+  size_t size = output.heap->length;
+  if (size > paint->response_capacity) {
+    uint16_t *grown = realloc(paint->response, size * sizeof *grown);
+    if (!grown) {
+      return -1;
+    }
+    paint->response = grown;
+    paint->response_capacity = size;
+  }
+  memcpy(paint->response, output.heap->text, size * sizeof *paint->response);
+  *response = paint->response;
+  return (ptrdiff_t)size;
+}
+#endif
+
 void zx_paint_prepare(ZxRuntime *runtime, void *platform) {
   (void)platform;
   Paint *paint = calloc(1, sizeof *paint);
@@ -812,5 +945,10 @@ void zx_paint_prepare(ZxRuntime *runtime, void *platform) {
   paint->selected = -1;
   paint_clear(&paint->page);
   paint->base = zx_image_provider(runtime, load_image, image_result, paint);
+#ifdef __EMSCRIPTEN__
+  paint->story_font = open_story_font();
+  zx_web_register_service("paint", call_web, dispose, paint);
+#else
   zx_register_service(runtime, "paint", call, paint, dispose);
+#endif
 }

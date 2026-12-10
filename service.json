@@ -1,4 +1,5 @@
 {
   "prepare": "zx_paint_prepare",
-  "native": {"sources": ["native.c", "engine.c", "ink.c"], "packages": ["cairo", "cairo-pdf", "cairo-png"]}
+  "native": {"sources": ["native.c", "engine.c", "ink.c"], "packages": ["cairo", "cairo-pdf", "cairo-png"]},
+  "web": {"sources": ["native.c", "engine.c", "ink.c"], "adapter": "web.js", "register": "zx_paint_prepare"}
 }

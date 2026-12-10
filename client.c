@@ -55,6 +55,7 @@ static const Operation operations[] = {
     {"load", 1, {"document"}, PLAIN, PAGE, NULL},
     {"preview", 4, {"document", "width", "height", "slot"}, PLAIN, TALL_IMAGE, NULL},
     {"export", 1, {"app"}, PLAIN, TEXT, "pdf"},
+    {"exportFiles", 1, {"app"}, PLAIN, TEXT, "pdf"},
     {"colors", 0, {NULL}, PLAIN, IMAGE, NULL},
     {"ink",
      6,
