@@ -1,16 +1,19 @@
 # Paint source review
 
-Internal source review dated 2026-12-10 at `e2e4f7e`.
+Internal source review dated 2026-12-10 at `24e5d5c`.
 
 The typed client translates page operations, resource references and drawing
-coordinates into the Paint service protocol. The Linux provider parses bounded page
-documents, indexes app-supplied art, owns the page and undo history, and renders
-images and exports with Cairo.
+coordinates into the Paint service protocol. Linux and WebAssembly share the C
+provider for parsing bounded page documents, indexing app-supplied art, tracking
+undo history and rendering PNG and PDF with Cairo. The browser adapter prepares
+downloads during the user's action.
 
 Local checks matched 3,209,644 encoded image bytes, documents, PNG and text exports
 and rendered PDF pages with Jungle art. Lua exercised story, fill, undo and
-documents. Linux and Chromium matched 38 fixture requests and replies, and Android
-fixture APKs linked both ARM ABIs.
+documents. Chromium rendered with Cairo in WebAssembly and downloaded PNG, PDF
+and text. A native test with address, undefined behavior and floating-point cast
+sanitizers covered normal and extreme finite preview scales. Android fixture APKs
+linked the typed client on both ARM ABIs.
 
 ## Open findings
 
@@ -25,22 +28,22 @@ pathname and follow filesystem links.
 Keep the app export tree inside a data directory owned and controlled by the
 application process.
 
-### PAINT-2 Integer fields are narrowed before range validation
+## Fixed findings
 
-Low severity. `native.c`.
+### PAINT-2 Integer fields and preview samples require bounds before conversion
 
-The provider rejects non-finite values but converts finite coordinates, preview
-sizes and other numeric fields to int before checking field limits. Out-of-range
-floating-point conversion has undefined behavior in C.
+Low severity. `native.c` and `ink.c`.
 
-Check representability and field bounds before converting to int while preserving
-truncation for values in range.
+The provider validates integer representability at the service boundary and
+checks computed dimensions and sample coordinates before conversion. A failed
+Cairo render discards the surface and returns an error before exporting its pixels.
 
 ## Scope limits
 
-The review covers the module client, Linux provider, page engine and art parsers.
-Cairo, system fonts and the host image cache are outside this source review.
-Chromium and Android fixtures exercise client integration without rendering.
+The review covers the client, shared provider, page engine, art readers and
+browser download adapter. Cairo, system fonts, the host image cache and the
+browser download policy are separate scopes. Android coverage is client-only.
 
-[Native service source](https://git.waozi.xyz/ziran/paint/src/commit/e2e4f7e2f07703c22bea2e566a3ed9e3b5730f79/native.c)
-[Typed client source](https://git.waozi.xyz/ziran/paint/src/commit/e2e4f7e2f07703c22bea2e566a3ed9e3b5730f79/client.c)
+[Shared provider source](https://git.waozi.xyz/ziran/paint/src/commit/24e5d5c5347e31e75345975501c37342640f2f45/native.c)
+[Raster and vector renderer source](https://git.waozi.xyz/ziran/paint/src/commit/24e5d5c5347e31e75345975501c37342640f2f45/ink.c)
+[Browser adapter source](https://git.waozi.xyz/ziran/paint/src/commit/24e5d5c5347e31e75345975501c37342640f2f45/web.js)
