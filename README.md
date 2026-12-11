@@ -43,5 +43,8 @@ returns the PDF's path, which the print module can send to a printer.
 Images come back as `{__ziranImage}` handles through the runtime's image
 providers (`image/x-ziran-rgba`), drawn by `<img>` and 3D materials.
 
-The native `paint` service uses Cairo for vector art. Browser and Android
-hosts are not implemented yet.
+The C client compiles into ZX. It translates resources and coordinates, sends
+requests to the `paint` service and decodes page state and image handles.
+Linux and the browser share the C page engine and Cairo renderer. The browser
+build embeds the story font and its license with the WebAssembly service.
+Android still needs a rendering provider.

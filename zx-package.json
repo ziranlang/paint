@@ -6,7 +6,6 @@
   "dependencies": {},
   "hosts": {
     "service": "service.json",
-    "native": "native.json",
     "include": ["native.c", "engine.c", "engine.h", "ink.c", "ink.h"]
   }
 }

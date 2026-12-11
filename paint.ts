@@ -1,5 +1,6 @@
 import type { ImageHandle, Resource } from "ziran";
-import { native, service } from "ziran";
+import { service } from "ziran";
+import { zx_paint_invoke as invoke } from "./client.c";
 
 /*
  * A coloring page: crayon colors over black outlines, stencils placed as
@@ -52,10 +53,6 @@ export const SCENES = 30;
 export const STENCILS = 70;
 
 const host = service("paint");
-
-type Transport = (request: string) => string | undefined;
-const invoke: (host: Transport, operation: string, args: unknown[]) => unknown =
-  native("paint.invoke");
 
 /**
  * Gives the page its art: the line-art masks file and the KVP vector art of

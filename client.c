@@ -1,7 +1,6 @@
-#include "zx/json.h"
 #include <math.h>
-#include <stdlib.h>
-#include <string.h>
+#include <stddef.h>
+#include <ziran_value.h>
 
 typedef enum { PLAIN, ART, STORY, PENCIL, PLACEMENT, INK } Request;
 
@@ -65,186 +64,181 @@ static const Operation operations[] = {
      NULL},
 };
 
-static ZxValue field(ZxRuntime *r, ZxValue value, const char *name) {
-  return value.type == ZX_VOID ? value : zx_get(r, value, zx_utf8(r, name));
+static int missing(zx_value value) {
+  return zxv_equal(value, zxv_undefined());
 }
 
-static void set(ZxRuntime *r, ZxValue value, const char *name, ZxValue data) {
-  zx_set(r, value, zx_utf8(r, name), data);
+static zx_value field(zx_value value, const char *name) {
+  return missing(value) || zxv_equal(value, zxv_null())
+             ? zxv_undefined()
+             : zxv_get(value, zxv_string(name));
 }
 
-static ZxValue list(ZxRuntime *r, ZxValue input, int resources) {
-  if (input.type != ZX_ARRAY && input.type != ZX_TABLE) {
-    zx_error("Paint requires an array");
+static void set(zx_value value, const char *name, zx_value data) {
+  zxv_set(value, zxv_string(name), data);
+}
+
+static zx_value list(zx_value input, int resources) {
+  /* Lua sequences also expose a zero-based view and a length to ZX. */
+  zx_value length = field(input, "length");
+  if (!zxv_is_array(input) &&
+      !(zxv_is_number(length) && zxv_equal(zxv_typeof(input), zxv_string("object")))) {
+    zxv_throw(zxv_string("Paint requires an array"));
   }
-  size_t length = input.type == ZX_ARRAY ? input.heap->length : zx_table_length(input);
-  ZxValue values = zx_array(r, NULL, 0);
-  for (size_t i = 0; i < length; i++) {
-    ZxValue index = zx_number((double)i);
-    ZxValue value = zx_get(r, input, index);
+  zx_value values = zxv_array();
+  for (double i = 0; i < zxv_as_number(length); i++) {
+    zx_value index = zxv_number(i);
+    zx_value value = zxv_get(input, index);
     if (resources) {
-      value =
-          value.type == ZX_VOID ? zx_number(-1) : field(r, value, "__ziranResource");
-    } else {
-      value = zx_lua_text(r, value);
+      value = missing(value) ? zxv_number(-1) : field(value, "__ziranResource");
     }
-    zx_set(r, values, index, value);
+    zxv_set(values, index, value);
   }
   return values;
 }
 
-static void placement_fields(ZxRuntime *r, ZxValue request, const Operation *op,
-                             const ZxValue *args) {
+static double coordinate(zx_value value) {
+  if (!zxv_is_number(value)) {
+    zxv_throw(zxv_string("Math requires numbers"));
+  }
+  return zxv_as_number(value);
+}
+
+static void placement_fields(zx_value request, const Operation *op, zx_value args) {
   const char *fields[] = {"stencil", "hugeWidth", "hugeHeight", "cx",
                           "cy",      "width",     "degrees",    "flip"};
-  ZxValue round = zx_builtin(r, ZX_BUILTIN_ROUND);
+  zx_value placement = zxv_get(args, zxv_number(0));
   for (size_t i = 0; i < sizeof fields / sizeof *fields; i++) {
-    ZxValue value = field(r, args[0], fields[i]);
-    set(r, request, fields[i], i >= 3 && i <= 5 ? zx_call(r, round, &value, 1) : value);
+    zx_value value = field(placement, fields[i]);
+    if (i >= 3 && i <= 5) {
+      double x = coordinate(value), lower = floor(x);
+      value = zxv_number(x - lower >= 0.5 ? lower + 1 : lower);
+    }
+    set(request, fields[i], value);
   }
   if (op->argc == 2) {
-    set(r, request, "scale", args[1]);
+    set(request, "scale", zxv_get(args, zxv_number(1)));
   }
 }
 
-static ZxValue request(ZxRuntime *r, const Operation *op, const ZxValue *args) {
-  ZxValue value = zx_object(r, NULL, NULL, 0);
-  set(r, value, "op", zx_utf8(r, op->name));
+static zx_value request(const Operation *op, zx_value args) {
+  zx_value value = zxv_object();
+  set(value, "op", zxv_string(op->name));
   if (op->request == PLACEMENT) {
-    placement_fields(r, value, op, args);
+    placement_fields(value, op, args);
     return value;
   }
   for (size_t i = 0; i < op->argc; i++) {
-    ZxValue item = args[i];
+    zx_value item = zxv_get(args, zxv_number(i));
     if (op->request == ART) {
-      item = i == 0 ? field(r, item, "__ziranResource") : list(r, item, 1);
+      item = i == 0 ? field(item, "__ziranResource") : list(item, 1);
     } else if (op->request == STORY) {
-      item = list(r, item, 0);
+      item = list(item, 0);
     } else if ((op->request == PENCIL || op->request == INK) && i < 2) {
-      if (item.type != ZX_NUMBER) {
-        zx_error("Math requires numbers");
-      }
-      item = zx_number(op->request == PENCIL ? floor(item.number) : ceil(item.number));
-    } else {
-      item = zx_lua_text(r, item);
+      double x = coordinate(item);
+      item = zxv_number(op->request == PENCIL ? floor(x) : ceil(x));
     }
-    set(r, value, op->fields[i], item);
+    set(value, op->fields[i], item);
   }
   return value;
 }
 
-static ZxValue number(ZxValue value) {
-  return value.type == ZX_NUMBER ? value : zx_number(-1);
+static zx_value number(zx_value value) {
+  return zxv_is_number(value) ? value : zxv_number(-1);
 }
 
-static ZxValue flag(ZxValue value) {
-  return zx_boolean(value.type == ZX_BOOLEAN && value.number != 0);
+static zx_value flag(zx_value value) {
+  return zxv_boolean(zxv_equal(value, zxv_boolean(1)));
 }
 
-static ZxValue box(ZxRuntime *r, ZxValue value) {
-  ZxValue keys[] = {zx_utf8(r, "x"), zx_utf8(r, "y"), zx_utf8(r, "w"), zx_utf8(r, "h")};
-  ZxValue items[4];
+static zx_value box(zx_value value) {
+  const char *keys[] = {"x", "y", "w", "h"};
+  zx_value rect = zxv_object();
   for (size_t i = 0; i < 4; i++) {
-    items[i] = number(value.type == ZX_VOID ? value : zx_get(r, value, keys[i]));
+    set(rect, keys[i], number(field(value, keys[i])));
   }
-  return zx_object(r, keys, items, 4);
+  return rect;
 }
 
-static ZxValue image(ZxRuntime *r, ZxValue value) {
-  ZxValue id = field(r, value, "image");
-  if (id.type != ZX_NUMBER || !(id.number > 0)) {
-    return zx_void();
+static zx_value pair(const char *first, zx_value a, const char *second, zx_value b) {
+  zx_value value = zxv_object();
+  set(value, first, a);
+  set(value, second, b);
+  return value;
+}
+
+static zx_value image(zx_value value) {
+  zx_value id = field(value, "image");
+  if (!zxv_is_number(id) || !(zxv_as_number(id) > 0)) {
+    return zxv_undefined();
   }
-  ZxValue keys[] = {zx_utf8(r, "__ziranImage"), zx_utf8(r, "mime")};
-  ZxValue items[] = {id, zx_utf8(r, "image/x-ziran-rgba")};
-  return zx_object(r, keys, items, 2);
+  return pair("__ziranImage", id, "mime", zxv_string("image/x-ziran-rgba"));
 }
 
-static ZxValue pair(ZxRuntime *r, const char *first, ZxValue a, const char *second,
-                    ZxValue b) {
-  ZxValue keys[] = {zx_utf8(r, first), zx_utf8(r, second)};
-  ZxValue items[] = {a, b};
-  return zx_object(r, keys, items, 2);
-}
-
-static ZxValue result(ZxRuntime *r, const Operation *op, ZxValue reply) {
-  ZxValue member = op->member ? field(r, reply, op->member) : zx_void();
+static zx_value result(const Operation *op, zx_value reply) {
+  zx_value member = op->member ? field(reply, op->member) : zxv_undefined();
   switch (op->result) {
   case DISCARD:
-    return zx_void();
+    return zxv_undefined();
   case ACCEPTED:
-    return zx_boolean(reply.type != ZX_VOID);
+    return zxv_boolean(!missing(reply));
   case PAGE:
     return reply;
   case NUMBER:
     return number(member);
   case PIXELS:
-    return zx_number(fmax(0, number(member).number));
+    return zxv_as_number(number(member)) > 0 ? member : zxv_number(0);
   case FLAG:
     return flag(member);
   case TEXT:
-    return member.type == ZX_STRING ? member : zx_void();
+    return zxv_is_string(member) ? member : zxv_undefined();
   case IMAGE:
-    return image(r, reply);
+    return image(reply);
   case BOX_FLAG:
-    return pair(r, op->member, flag(member), "box", box(r, reply));
+    return pair(op->member, flag(member), "box", box(reply));
   case BOX_NUMBER:
-    return pair(r, op->member, number(member), "box", box(r, reply));
+    return pair(op->member, number(member), "box", box(reply));
   case BOX_IMAGE:
   case TALL_IMAGE: {
-    ZxValue handle = image(r, reply);
-    if (handle.type == ZX_VOID) {
+    zx_value handle = image(reply);
+    if (missing(handle)) {
       return handle;
     }
     return op->result == BOX_IMAGE
-               ? pair(r, "image", handle, "box", box(r, reply))
-               : pair(r, "image", handle, "tall", flag(field(r, reply, "tall")));
+               ? pair("image", handle, "box", box(reply))
+               : pair("image", handle, "tall", flag(field(reply, "tall")));
   }
   }
-  return zx_void();
+  return zxv_undefined();
 }
 
-static ZxValue reply_value(ZxRuntime *r, ZxValue transport, ZxValue value) {
-  ZxValue wire = zx_json_stringify(r, value);
-  ZxValue reply = zx_call(r, transport, &wire, 1);
-  if (reply.type != ZX_STRING) {
-    return zx_void();
+static zx_value reply_value(zx_value transport, zx_value value) {
+  zx_value reply = zxv_call1(transport, zxv_json_stringify(value));
+  if (!zxv_is_string(reply)) {
+    return zxv_undefined();
   }
-  ZxValue parsed = zx_json_parse(r, reply, 1);
-  if (!zx_truth(field(r, parsed, "ok"))) {
-    return zx_void();
+  zx_value parsed = zxv_json_parse_safe(reply);
+  if (!zxv_truth(field(parsed, "ok"))) {
+    return zxv_undefined();
   }
-  ZxValue data = field(r, parsed, "value");
-  if (data.type != ZX_OBJECT && data.type != ZX_ARRAY) {
-    return zx_void();
+  zx_value data = field(parsed, "value");
+  if (zxv_equal(data, zxv_null()) ||
+      !zxv_equal(zxv_typeof(data), zxv_string("object"))) {
+    return zxv_undefined();
   }
-  return field(r, data, "error").type == ZX_VOID ? data : zx_void();
+  return missing(field(data, "error")) ? data : zxv_undefined();
 }
 
-static ZxValue invoke(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t count) {
-  (void)self;
-  if (count != 3 || args[1].type != ZX_STRING || args[2].type != ZX_ARRAY) {
-    zx_error("invalid Paint call");
+zx_value zx_paint_invoke(zx_value transport, zx_value name, zx_value args) {
+  if (!zxv_is_string(name) || !zxv_is_array(args)) {
+    zxv_throw(zxv_string("invalid Paint call"));
   }
-  size_t length;
-  char *name = zx_to_utf8_bytes(r, args[1], &length);
-  const Operation *op = NULL;
   for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {
-    if (strlen(operations[i].name) == length &&
-        !memcmp(name, operations[i].name, length)) {
-      op = &operations[i];
-      break;
+    const Operation *op = &operations[i];
+    if (op->argc == zxv_length(args) && zxv_equal(name, zxv_string(op->name))) {
+      return result(op, reply_value(transport, request(op, args)));
     }
   }
-  free(name);
-  if (!op || args[2].heap->length != op->argc) {
-    zx_error("invalid Paint operation or argument count");
-  }
-  ZxValue value = request(r, op, args[2].heap->items);
-  return result(r, op, reply_value(r, args[0], value));
-}
-
-void zx_paint_register(ZxRuntime *r, void *platform) {
-  (void)platform;
-  zx_register_native(r, "paint.invoke", invoke);
+  zxv_throw(zxv_string("invalid Paint operation or argument count"));
+  return zxv_undefined();
 }
