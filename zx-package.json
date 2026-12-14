@@ -1,11 +1,13 @@
 {
   "format": 1,
   "name": "ziran/paint",
+  "license": "BSD-3-Clause",
   "description": "Coloring pages: crayon fills that stop at the lines, stencils, pencil, undo and documents.",
   "entries": {"paint": {"source": "paint.ts", "kind": "library"}},
   "dependencies": {},
   "hosts": {
     "service": "service.json",
     "include": ["native.c", "engine.c", "engine.h", "ink.c", "ink.h"]
-  }
+  },
+  "assets": ["LICENSE"]
 }
