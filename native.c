@@ -153,7 +153,13 @@ static ZxValue latin_value(ZxRuntime *runtime, const char *text, size_t length) 
 
 static const ZxResource *resource(ZxRuntime *runtime, ZxValue value) {
   double index = number(value, -1);
-  if (index < 0 || index >= runtime->program.resource_count || floor(index) != index) {
+  if (index < 0 || index > INT_MAX || floor(index) != index) {
+    return NULL;
+  }
+#ifdef __EMSCRIPTEN__
+  index = zx_web_service_resource((int)index);
+#endif
+  if (index < 0 || index >= runtime->program.resource_count) {
     return NULL;
   }
   return &runtime->program.resources[(uint32_t)index];
