@@ -1,5 +1,6 @@
 {
   "format": 1,
+  "imageFormat": "ZX01",
   "name": "ziran/paint",
   "license": "BSD-3-Clause",
   "description": "Coloring pages: crayon fills that stop at the lines, stencils, pencil, undo and documents.",
