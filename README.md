@@ -45,6 +45,17 @@ providers (`image/x-ziran-rgba`), drawn by `<img>` and 3D materials.
 
 The C client compiles into ZX. It translates resources and coordinates, sends
 requests to the `paint` service and decodes page state and image handles.
-Linux and the browser share the C page engine and Cairo renderer. The browser
-build embeds the story font and its license with the WebAssembly service.
-Android still needs a rendering provider.
+Linux, Android and the browser share the C page engine and Cairo renderer.
+The browser build embeds the story font and its license with the WebAssembly
+service. Android links static Cairo and Pixman, pinned to the browser build's
+versions, against the NDK's zlib. Prepare them once from the Ziran checkout:
+
+```sh
+sh modules/paint/prepare-android.sh
+```
+
+The script verifies the official archives, reuses the pinned libpng from
+`android/png.sh` and installs libraries and pkg-config metadata under
+`build/android-deps/<abi>/`. `ZIRAN_ANDROID_ABIS` selects ABIs and
+`ZIRAN_ANDROID_DEPS` changes the dependency root. Android exports go to the
+same `$XDG_DATA_HOME` or `$HOME` folder that the app's host provides.

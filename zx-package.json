@@ -8,7 +8,7 @@
   "dependencies": {},
   "hosts": {
     "service": "service.json",
-    "include": ["native.c", "engine.c", "engine.h", "ink.c", "ink.h"]
+    "include": ["native.c", "engine.c", "engine.h", "ink.c", "ink.h", "prepare-android.sh"]
   },
   "assets": ["LICENSE"]
 }
