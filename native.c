@@ -1,6 +1,6 @@
 #include "engine.h"
 #include "ink.h"
-#include "zx/json.h"
+#include "../json/host.h"
 #include "zx/runtime.h"
 
 #ifdef __EMSCRIPTEN__
@@ -629,13 +629,23 @@ static ZxValue state(Paint *paint, ZxRuntime *runtime) {
   return zx_utf8(runtime, text);
 }
 
+/* Replies are raw JSON data. A value with no RFC 8259 form is a defect in
+ * this provider: fail with its name instead of dropping it. */
+static ZxValue paint_wire(ZxRuntime *r, ZxValue data) {
+  ZiranJsonHostResult written = ziran_json_host_write(r, data);
+  if (written.error) {
+    zx_error("paint JSON data: %s", written.error);
+  }
+  return written.value;
+}
+
 static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
   Paint *paint = data;
   PaintPage *page = &paint->page;
   if (input.type != ZX_STRING || input.heap->length > REQUEST_LIMIT) {
     return failed(runtime, "request");
   }
-  ZxValue request = field(runtime, zx_json_parse(runtime, input, 1), "value");
+  ZxValue request = ziran_json_host_read(runtime, input).value;
   ZxValue op = field(runtime, request, "op");
   int x = integer(runtime, request, "x", -1), y = integer(runtime, request, "y", -1);
   if (is(op, "art")) {
@@ -783,7 +793,7 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
     free(text);
     ZxValue keys[] = {zx_utf8(runtime, "document")};
     ZxValue values[] = {value};
-    return zx_json_stringify(runtime, zx_object(runtime, keys, values, 1));
+    return paint_wire(runtime, zx_object(runtime, keys, values, 1));
   }
   if (is(op, "load")) {
     size_t length;
@@ -836,7 +846,7 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
     }
     ZxValue keys[] = {zx_utf8(runtime, "pdf")};
     ZxValue values[] = {zx_utf8(runtime, path)};
-    return zx_json_stringify(runtime, zx_object(runtime, keys, values, 1));
+    return paint_wire(runtime, zx_object(runtime, keys, values, 1));
   }
   if (is(op, "ink")) {
     InkTile tile = {
