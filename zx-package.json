@@ -6,7 +6,7 @@
   "description": "Coloring pages: crayon fills that stop at the lines, stencils, pencil, undo and documents.",
   "entries": {"paint": {"source": "paint.ts", "kind": "library"}},
   "dependencies": {},
-  "dependencies": { "ziran/json": "eeab1d23fc428966ab54df074cdafdb57102e0e8" },
+  "dependencies": { "ziran/json": "49983f0e0b4e1269c8f1939cbacc6f9d3b9d1463" },
   "hosts": {
     "service": "service.json",
     "include": ["native.c", "engine.c", "engine.h", "ink.c", "ink.h", "prepare-android.sh"]
