@@ -753,11 +753,28 @@ char *paint_document(const PaintPage *page, size_t *length) {
   if (tall) {
     put_byte(&text, 'T');
   }
+  /* Keep legacy documents byte-for-byte when the story fits Latin-1. */
+  int unicode = 0;
+  for (int row = 0; row < PAINT_STORY_LINES; row++) {
+    for (int column = 0; page->story[row][column]; column++) {
+      unicode |= page->story[row][column] > 255;
+    }
+  }
+  if (unicode) {
+    put_byte(&text, 'U');
+  }
   put_byte(&text, '\n');
   for (int row = 0; row < PAINT_STORY_LINES; row++) {
     for (int column = 0; column < PAINT_STORY_COLUMNS; column++) {
-      char byte = page->story[row][column];
-      put_byte(&text, byte ? byte : ' ');
+      uint16_t unit = page->story[row][column];
+      if (!unicode) {
+        put_byte(&text, unit ? (char)unit : ' ');
+      } else if (unit) {
+        put_number(&text, unit);
+        put_byte(&text, ' ');
+      } else {
+        break;
+      }
     }
     put_byte(&text, '\n');
   }
@@ -938,6 +955,7 @@ static int parse(PaintPage *target, const char *text, size_t length) {
   }
   reader.at += 2;
   int tall = expect(&reader, 'T');
+  int unicode = expect(&reader, 'U');
   if (!expect(&reader, '\n')) {
     return 0;
   }
@@ -947,21 +965,31 @@ static int parse(PaintPage *target, const char *text, size_t length) {
   target->width = tall ? 720 : 960;
   target->height = tall ? 960 : 720;
   for (int row = 0; row < PAINT_STORY_LINES; row++) {
-    if (reader.at + PAINT_STORY_COLUMNS + 1 > length) {
-      return 0;
-    }
-    int last = -1;
+    int used = 0, high = 0;
     for (int column = 0; column < PAINT_STORY_COLUMNS; column++) {
-      unsigned char byte = (unsigned char)text[reader.at + column];
-      if (byte < 32 || (byte >= 127 && byte < 160)) {
+      if (reader.at >= length) {
         return 0;
       }
-      if (byte != ' ') {
-        last = column;
+      if (unicode && text[reader.at] == '\n') {
+        break;
+      }
+      int unit = unicode ? (int)read_number(&reader, ' ', UINT16_MAX)
+                         : (unsigned char)text[reader.at++];
+      if (unit < 32 || (unit >= 127 && unit < 160) ||
+          high != (unit >= 0xdc00 && unit <= 0xdfff)) {
+        return 0;
+      }
+      high = unit >= 0xd800 && unit <= 0xdbff;
+      target->story[row][column] = (uint16_t)unit;
+      if (unicode || unit != ' ') {
+        used = column + 1;
       }
     }
-    memcpy(target->story[row], text + reader.at, (size_t)(last + 1));
-    reader.at += PAINT_STORY_COLUMNS;
+    if (high) {
+      return 0;
+    }
+    memset(target->story[row] + used, 0,
+           (PAINT_STORY_COLUMNS + 1 - used) * sizeof(uint16_t));
     if (!expect(&reader, '\n')) {
       return 0;
     }

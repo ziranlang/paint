@@ -1,6 +1,6 @@
 {
   "prepare": "zx_paint_prepare",
-  "native": {"sources": ["native.c", "engine.c", "ink.c"], "packages": ["cairo", "cairo-pdf", "cairo-png"]},
+  "native": {"sources": ["native.c", "engine.c", "ink.c"], "packages": ["cairo", "cairo-pdf", "cairo-png", "cairo-ft"]},
   "android": {
     "sources": ["native.c", "engine.c", "ink.c"],
     "packages": ["cairo", "cairo-pdf", "cairo-png"],

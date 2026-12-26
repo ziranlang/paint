@@ -5,9 +5,6 @@
 
 #ifdef __EMSCRIPTEN__
 #include "platform/web/service.h"
-#include <cairo-ft.h>
-#include <ft2build.h>
-#include FT_FREETYPE_H
 
 extern int zx_paint_download(const char *stem);
 #else
@@ -15,6 +12,12 @@ extern int zx_paint_download(const char *stem);
 #endif
 
 #include <cairo-pdf.h>
+#if CAIRO_HAS_FT_FONT
+#include <cairo-ft.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+static cairo_font_face_t *open_story_font(const ZxResource *file);
+#endif
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -473,7 +476,7 @@ static void remove_export(const char *stem) {
  * Letter page (PDF) into the app's exports folder; PATHS gets the PDF's path.
  */
 static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t size,
-                          int download) {
+                          int download, const ZxResource *font) {
   char folder[4096];
 #ifdef __EMSCRIPTEN__
   if (!paint->story_font || cairo_font_face_status(paint->story_font)) {
@@ -509,19 +512,16 @@ static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t 
   int ok = cairo_surface_write_to_png(picture, path) == CAIRO_STATUS_SUCCESS;
   snprintf(path, sizeof path, "%s.txt", stem);
   FILE *story = ok ? fopen(path, "w") : NULL;
+  const char *lines[PAINT_STORY_LINES];
   if (story) {
     for (int row = 0; row < PAINT_STORY_LINES; row++) {
-      for (int column = 0; column < PAINT_STORY_COLUMNS && page->story[row][column];
-           column++) {
-        unsigned char byte = (unsigned char)page->story[row][column];
-        if (byte < 128) {
-          fputc(byte, story);
-        } else {
-          fputc(0xc0 | byte >> 6, story);
-          fputc(0x80 | (byte & 63), story);
-        }
+      size_t length = 0;
+      while (length < PAINT_STORY_COLUMNS && page->story[row][length]) {
+        length++;
       }
-      fputc('\n', story);
+      lines[row] = zx_to_utf8(paint->runtime,
+                              zx_string(paint->runtime, page->story[row], length));
+      fprintf(story, "%s\n", lines[row]);
     }
     ok = !fclose(story);
   } else {
@@ -539,33 +539,35 @@ static int export_picture(Paint *paint, const char *app, char *pdf_path, size_t 
     cairo_set_source_surface(draw, picture, 0, 0);
     cairo_paint(draw);
     cairo_restore(draw);
-#ifdef __EMSCRIPTEN__
-    cairo_set_font_face(draw, paint->story_font);
+#if CAIRO_HAS_FT_FONT
+    if (font) {
+      cairo_font_face_t *face = open_story_font(font);
+      if (face) {
+        cairo_set_font_face(draw, face);
+        cairo_font_face_destroy(face);
+      } else {
+        ok = 0;
+      }
+    } else
 #else
-    cairo_select_font_face(draw, "Courier", CAIRO_FONT_SLANT_NORMAL,
-                           CAIRO_FONT_WEIGHT_NORMAL);
+    (void)font;
 #endif
+    {
+#ifdef __EMSCRIPTEN__
+      cairo_set_font_face(draw, paint->story_font);
+#else
+      cairo_select_font_face(draw, "Courier", CAIRO_FONT_SLANT_NORMAL,
+                             CAIRO_FONT_WEIGHT_NORMAL);
+#endif
+    }
     cairo_set_font_size(draw, 12);
     cairo_set_source_rgb(draw, 0, 0, 0);
     for (int row = 0; row < PAINT_STORY_LINES; row++) {
-      char line[PAINT_STORY_COLUMNS * 2 + 1];
-      int at = 0;
-      for (int column = 0; column < PAINT_STORY_COLUMNS && page->story[row][column];
-           column++) {
-        unsigned char byte = (unsigned char)page->story[row][column];
-        if (byte < 128) {
-          line[at++] = (char)byte;
-        } else {
-          line[at++] = (char)(0xc0 | byte >> 6);
-          line[at++] = (char)(0x80 | (byte & 63));
-        }
-      }
-      line[at] = 0;
       cairo_move_to(draw, 66, 472 + row * 18);
-      cairo_show_text(draw, line);
+      cairo_show_text(draw, lines[row]);
     }
     cairo_show_page(draw);
-    ok = cairo_status(draw) == CAIRO_STATUS_SUCCESS;
+    ok = ok && cairo_status(draw) == CAIRO_STATUS_SUCCESS;
     cairo_destroy(draw);
     cairo_surface_finish(pdf);
     ok = ok && cairo_surface_status(pdf) == CAIRO_STATUS_SUCCESS;
@@ -602,18 +604,18 @@ static int plan_from(Paint *paint, ZxRuntime *runtime, ZxValue request,
 
 static ZxValue state(Paint *paint, ZxRuntime *runtime) {
   const PaintPage *page = &paint->page;
-  char text[1024];
+  char text[256 + PAINT_STORY_LINES * (6 * PAINT_STORY_COLUMNS + 3)];
   int at =
       snprintf(text, sizeof text,
                "{\"width\":%d,\"height\":%d,\"scene\":%d,\"crayon\":%d,\"objects\":%d,"
                "\"strokes\":%d,\"version\":%u,\"history\":%d,\"story\":[",
                page->width, page->height, page->scene, page->crayon, page->layer_count,
                page->stroke_count, page->version, paint->history_count);
-  for (int row = 0; row < PAINT_STORY_LINES && at < (int)sizeof text - 120; row++) {
+  for (int row = 0; row < PAINT_STORY_LINES; row++) {
     at += snprintf(text + at, sizeof text - (size_t)at, "%s\"", row ? "," : "");
     for (int column = 0; column < PAINT_STORY_COLUMNS && page->story[row][column];
          column++) {
-      unsigned char byte = (unsigned char)page->story[row][column];
+      unsigned byte = page->story[row][column];
       if (byte == '"' || byte == '\\') {
         text[at++] = '\\';
         text[at++] = (char)byte;
@@ -699,9 +701,20 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
                               column < line.heap->length;
            column++) {
         unsigned code = line.heap->text[column];
-        page->story[row][column] = (char)(code >= 32 && code < 127    ? code
-                                          : code >= 160 && code < 256 ? code
-                                                                      : '?');
+        if (code >= 0xd800 && code <= 0xdbff && column + 1 < line.heap->length &&
+            line.heap->text[column + 1] >= 0xdc00 &&
+            line.heap->text[column + 1] <= 0xdfff) {
+          if (column + 1 == PAINT_STORY_COLUMNS) {
+            break;
+          }
+          page->story[row][column] = (uint16_t)code;
+          column++;
+          code = line.heap->text[column];
+        } else if (code < 32 || (code >= 127 && code < 160) ||
+                   (code >= 0xd800 && code <= 0xdfff)) {
+          code = '?';
+        }
+        page->story[row][column] = (uint16_t)code;
       }
     }
     page->version++;
@@ -841,7 +854,8 @@ static ZxValue call(ZxRuntime *runtime, void *data, ZxValue input) {
       name[i] = app.heap->text[i] < 128 ? (char)app.heap->text[i] : '?';
     }
     if (page->scene < 0 || !app_name(name) ||
-        !export_picture(paint, name, path, sizeof path, download)) {
+        !export_picture(paint, name, path, sizeof path, download,
+                        resource(runtime, field(runtime, request, "font")))) {
       return failed(runtime, "export");
     }
     ZxValue keys[] = {zx_utf8(runtime, "pdf")};
@@ -888,7 +902,7 @@ static void dispose(void *data) {
   free(paint);
 }
 
-#ifdef __EMSCRIPTEN__
+#if CAIRO_HAS_FT_FONT
 typedef struct {
   FT_Library library;
   FT_Face face;
@@ -905,15 +919,17 @@ static void close_story_font(void *data) {
   free(font);
 }
 
-static cairo_font_face_t *open_story_font(void) {
+static cairo_font_face_t *open_story_font(const ZxResource *file) {
   static cairo_user_data_key_t key;
   StoryFont *font = calloc(1, sizeof *font);
   if (!font) {
     return NULL;
   }
   if (FT_Init_FreeType(&font->library) ||
-      FT_New_Face(font->library, "/ziran/paint/LiberationMono-Regular.ttf", 0,
-                  &font->face)) {
+      (file ? FT_New_Memory_Face(font->library, file->bytes, file->length, 0,
+                                 &font->face)
+            : FT_New_Face(font->library, "/ziran/paint/LiberationMono-Regular.ttf", 0,
+                          &font->face))) {
     close_story_font(font);
     return NULL;
   }
@@ -927,6 +943,9 @@ static cairo_font_face_t *open_story_font(void) {
   return face;
 }
 
+#endif
+
+#ifdef __EMSCRIPTEN__
 static ptrdiff_t call_web(void *state, ptrdiff_t length, const uint16_t **response) {
   Paint *paint = state;
   ZxValue input = zx_void();
@@ -965,7 +984,7 @@ void zx_paint_prepare(ZxRuntime *runtime, void *platform) {
   paint_clear(&paint->page);
   paint->base = zx_image_provider(runtime, load_image, image_result, paint);
 #ifdef __EMSCRIPTEN__
-  paint->story_font = open_story_font();
+  paint->story_font = open_story_font(NULL);
   zx_web_register_service("paint", call_web, dispose, paint);
 #else
   zx_register_service(runtime, "paint", call, paint, dispose);

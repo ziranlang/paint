@@ -2,6 +2,7 @@
 #define TAO_PAINT_ENGINE_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /*
  * A coloring page: crayon colors over black lines. A pixel is a line exactly
@@ -63,7 +64,7 @@ typedef struct {
   int width, height;
   /* The scene's index, -1 for none, or PAINT_SCENES for a blank page. */
   int scene, crayon;
-  char story[PAINT_STORY_LINES][PAINT_STORY_COLUMNS + 1];
+  uint16_t story[PAINT_STORY_LINES][PAINT_STORY_COLUMNS + 1];
   unsigned char canvas[PAINT_PIXELS], base[PAINT_PIXELS], owner[PAINT_PIXELS];
   PaintLayer layers[PAINT_LAYERS];
   int order[PAINT_LAYERS], layer_count, layer_pixels;

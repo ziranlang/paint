@@ -36,7 +36,11 @@ path 1 its outlines.
 `saveDocument` and `loadDocument` read and write the picture document format
 (`JUNGLE PICTURE 2` and `3`, with optional vector placements and pencil
 strokes); `previewImage` draws a document's thumbnail without opening it.
-`exportPicture(app)` saves the open picture as a PNG, its story as text and
+Stories hold eight rows of 38 UTF-16 units each. Latin-1 pictures keep the
+original fixed-width records. A `U` after the orientation marks rows of
+space-terminated decimal UTF-16 units, including surrogate pairs.
+`exportPicture(app, download, font)` accepts an optional app font resource for
+FreeType-enabled Cairo builds (Linux and web). It saves the open picture as a PNG, its story as text and
 both on a printable Letter PDF page in the app's exports folder
 (`$XDG_DATA_HOME/ziran/APP/exports`, otherwise `~/.local/share/...`) and
 returns the PDF's path, which the print module can send to a printer.
