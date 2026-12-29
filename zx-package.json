@@ -5,7 +5,6 @@
   "license": "BSD-3-Clause",
   "description": "Coloring pages: crayon fills that stop at the lines, stencils, pencil, undo and documents.",
   "entries": {"paint": {"source": "paint.ts", "kind": "library"}},
-  "dependencies": {},
   "dependencies": { "ziran/json": "5ecbc7dc85cf8103499cfb85d057f824db80e771" },
   "hosts": {
     "service": "service.json",
