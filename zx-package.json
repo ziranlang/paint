@@ -5,7 +5,7 @@
   "license": "BSD-3-Clause",
   "description": "Coloring pages: crayon fills that stop at the lines, stencils, pencil, undo and documents.",
   "entries": {"paint": {"source": "paint.ts", "kind": "library"}},
-  "dependencies": { "ziran/json": "ab73195afe3f996ffc17ac08983a9fa6219fff45" },
+  "dependencies": { "ziran/json": "82a6e94eb0cba9bada4e4cf33322ce293cea9433" },
   "hosts": {
     "service": "service.json",
     "include": ["native.c", "engine.c", "engine.h", "ink.c", "ink.h", "prepare-android.sh"]
